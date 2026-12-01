@@ -12,9 +12,24 @@ public sealed record ModelSpec(string Name, string Url, string Sha256, long Size
     Func<string, Task>? Transform = null, long? InstalledSize = null, IReadOnlyList<string>? FallbackUrls = null);
 
 /// <summary>Downloads model files once, resumable, verified against a pinned hash, installed atomically.</summary>
-public sealed class ModelManager(HttpClient http)
+public sealed class ModelManager(HttpClient http, TimeSpan? stallTimeout = null)
 {
+    /// <summary>How long a download may go without a single byte arriving before it is given up (it resumes on the next try).</summary>
+    private readonly TimeSpan _stall = stallTimeout ?? TimeSpan.FromSeconds(60);
+
+    // One download of a file at a time: two callers wanting the same model (the language loader and the "faster cleanup" step, say)
+    // would otherwise both write its ".part" file, and the second would fail.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.OrdinalIgnoreCase);
+
     public async Task<string> EnsureAsync(ModelSpec spec, string dir, IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        var gate = _locks.GetOrAdd(Path.GetFullPath(Path.Combine(dir, spec.Name)), _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try { return await EnsureCoreAsync(spec, dir, progress, ct).ConfigureAwait(false); }
+        finally { gate.Release(); }
+    }
+
+    private async Task<string> EnsureCoreAsync(ModelSpec spec, string dir, IProgress<double>? progress, CancellationToken ct)
     {
         var final = Path.GetFullPath(Path.Combine(dir, spec.Name));
         Directory.CreateDirectory(Path.GetDirectoryName(final)!); // names can carry a subfolder, e.g. "parakeet-v2/encoder.int8.onnx"
@@ -75,25 +90,37 @@ public sealed class ModelManager(HttpClient http)
         var have = File.Exists(part) ? new FileInfo(part).Length : 0;
         if (have >= spec.Size) { File.Delete(part); have = 0; }
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        if (have > 0) request.Headers.Range = new RangeHeaderValue(have, null);
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
-        var append = response.StatusCode == HttpStatusCode.PartialContent && have > 0;
-        if (!append) have = 0;
-
-        await using (var output = new FileStream(part, append ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None))
-        await using (var input = await response.Content.ReadAsStreamAsync(ct))
+        // The shared HttpClient has no timeout (a model takes minutes), so a connection that goes silent would wait for ever.
+        // This token fires when nothing has arrived for a while; what was downloaded stays in the .part file for the next try.
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        stall.CancelAfter(_stall);
+        try
         {
-            var buffer = new byte[1 << 20];
-            var total = have;
-            int n;
-            while ((n = await input.ReadAsync(buffer, ct)) > 0)
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (have > 0) request.Headers.Range = new RangeHeaderValue(have, null);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stall.Token);
+            response.EnsureSuccessStatusCode();
+            var append = response.StatusCode == HttpStatusCode.PartialContent && have > 0;
+            if (!append) have = 0;
+
+            await using (var output = new FileStream(part, append ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None))
+            await using (var input = await response.Content.ReadAsStreamAsync(stall.Token))
             {
-                await output.WriteAsync(buffer.AsMemory(0, n), ct);
-                total += n;
-                progress?.Report(Math.Min(1.0, (double)total / spec.Size));
+                var buffer = new byte[1 << 20];
+                var total = have;
+                int n;
+                while ((n = await input.ReadAsync(buffer, stall.Token)) > 0)
+                {
+                    stall.CancelAfter(_stall); // bytes are still coming
+                    await output.WriteAsync(buffer.AsMemory(0, n), stall.Token);
+                    total += n;
+                    progress?.Report(Math.Min(1.0, (double)total / spec.Size));
+                }
             }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new IOException($"The download of {spec.Name} stalled: nothing arrived for {_stall.TotalSeconds:F0} seconds.");
         }
 
         var actual = await HashAsync(part, ct);

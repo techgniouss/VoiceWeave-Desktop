@@ -153,4 +153,39 @@ public class HistoryStoreTests : IDisposable
         h.Add(Entry("hello", Now));
         Assert.True(File.Exists(nested));
     }
+
+    private static string Seal(string s) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(new string(s.Reverse().ToArray())));
+    private static string? Unseal(string s)
+    {
+        try { return new string(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(s)).Reverse().ToArray()); }
+        catch (FormatException) { return null; }
+    }
+
+    [Fact]
+    public void Protected_FileHoldsNoReadableText_AndLoadsBack()
+    {
+        var h = new HistoryStore(Path_, protect: Seal, unprotect: Unseal);
+        h.Add(Entry("my secret sentence", Now));
+        Assert.DoesNotContain("secret", File.ReadAllText(Path_));
+        Assert.Equal(new[] { "my secret sentence" }, new HistoryStore(Path_, protect: Seal, unprotect: Unseal).All.Select(e => e.Text));
+    }
+
+    [Fact]
+    public void PlainHistoryFromAnOlderVersion_IsReadAndThenRewrittenProtected()
+    {
+        new HistoryStore(Path_).Add(Entry("old plain entry", Now));
+        Assert.Contains("old plain entry", File.ReadAllText(Path_));
+        var h = new HistoryStore(Path_, protect: Seal, unprotect: Unseal);
+        Assert.Equal(new[] { "old plain entry" }, h.All.Select(e => e.Text));
+        Assert.DoesNotContain("old plain entry", File.ReadAllText(Path_));
+    }
+
+    [Fact]
+    public void ProtectedLineThatCannotBeUnsealed_IsSkippedWithoutLosingTheRest()
+    {
+        var h = new HistoryStore(Path_, protect: Seal, unprotect: Unseal);
+        h.Add(Entry("good", Now));
+        File.AppendAllText(Path_, "enc1:%%%not base64%%%" + Environment.NewLine);
+        Assert.Equal(new[] { "good" }, new HistoryStore(Path_, protect: Seal, unprotect: Unseal).All.Select(e => e.Text));
+    }
 }

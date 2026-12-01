@@ -17,9 +17,19 @@ public sealed class HistoryStore
     private readonly Func<DateTimeOffset> _clock;
     private readonly object _gate = new();
     private readonly List<HistoryEntry> _entries = new(); // oldest first on disk, exposed newest first
+    private readonly Func<string, string>? _protect;
+    private readonly Func<string, string?>? _unprotect;
 
-    public HistoryStore(string path, int maxEntries = 1000, TimeSpan? retention = null, Func<DateTimeOffset>? clock = null)
+    /// <summary>Marks a line that was passed through <c>protect</c>; older lines are plain JSON and still load.</summary>
+    private const string ProtectedPrefix = "enc1:";
+
+    /// <param name="protect">Scrambles a line before it is written (the app uses the Windows account's own key), so the file is not readable text.</param>
+    /// <param name="unprotect">Undoes <paramref name="protect"/>; null when the line cannot be read (another account, damage).</param>
+    public HistoryStore(string path, int maxEntries = 1000, TimeSpan? retention = null, Func<DateTimeOffset>? clock = null,
+        Func<string, string>? protect = null, Func<string, string?>? unprotect = null)
     {
+        _protect = protect;
+        _unprotect = unprotect;
         _path = path;
         _maxEntries = maxEntries;
         _retention = retention;
@@ -80,9 +90,17 @@ public sealed class HistoryStore
         lock (_gate)
         {
             if (!File.Exists(_path)) return;
-            foreach (var line in File.ReadLines(_path))
+            var legacy = false;
+            foreach (var raw in File.ReadLines(_path))
             {
-                if (string.IsNullOrWhiteSpace(line)) continue;
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                var line = raw;
+                if (raw.StartsWith(ProtectedPrefix, StringComparison.Ordinal))
+                {
+                    if (_unprotect == null || _unprotect(raw[ProtectedPrefix.Length..]) is not { } plain) continue; // cannot be read here: skipped, not fatal
+                    line = plain;
+                }
+                else legacy = true;
                 try
                 {
                     var entry = JsonSerializer.Deserialize<HistoryEntry>(line);
@@ -90,7 +108,8 @@ public sealed class HistoryStore
                 }
                 catch (JsonException) { /* a damaged line must not lose the rest of the history */ }
             }
-            if (Prune()) Rewrite();
+            // Plain lines from an older version are rewritten scrambled the first time.
+            if (Prune() || (legacy && _protect != null)) Rewrite();
         }
     }
 
@@ -115,14 +134,20 @@ public sealed class HistoryStore
     private void AppendLine(HistoryEntry entry)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
-        File.AppendAllText(_path, JsonSerializer.Serialize(entry) + "\n");
+        File.AppendAllText(_path, Encode(entry) + "\n");
+    }
+
+    private string Encode(HistoryEntry entry)
+    {
+        var json = JsonSerializer.Serialize(entry);
+        return _protect == null ? json : ProtectedPrefix + _protect(json);
     }
 
     private void Rewrite()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
         var temp = _path + ".tmp";
-        File.WriteAllLines(temp, _entries.OrderBy(e => e.When).Select(e => JsonSerializer.Serialize(e)));
+        File.WriteAllLines(temp, _entries.OrderBy(e => e.When).Select(Encode));
         File.Move(temp, _path, overwrite: true);
     }
 }

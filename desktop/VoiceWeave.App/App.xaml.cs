@@ -371,7 +371,21 @@ public partial class App : Application
     private void ApplyHistorySettings()
     {
         var retention = _settings.HistoryDays > 0 ? TimeSpan.FromDays(_settings.HistoryDays) : (TimeSpan?)null;
-        History = new HistoryStore(AppPaths.History, 1000, retention);
+        History = new HistoryStore(AppPaths.History, 1000, retention, protect: ProtectLine, unprotect: UnprotectLine);
+    }
+
+    /// <summary>History lines are sealed with the signed-in Windows account's key (DPAPI): the file is not readable text, and not by other accounts.</summary>
+    private static string ProtectLine(string line) => Convert.ToBase64String(System.Security.Cryptography.ProtectedData.Protect(
+        System.Text.Encoding.UTF8.GetBytes(line), null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+
+    private static string? UnprotectLine(string text)
+    {
+        try
+        {
+            return System.Text.Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(
+                Convert.FromBase64String(text), null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+        }
+        catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or FormatException) { return null; }
     }
 
     // ---- updates ---------------------------------------------------------------------------------------------------
@@ -472,7 +486,7 @@ public partial class App : Application
         _router = new SpeechRouter(_engines.Get, () => _lid.Current, mode)
         {
             Trace = line => DiagLog.Write("segment: " + line),
-            KnownTerms = () => _pipeline!.Dictionary.Terms.ToHashSet(StringComparer.OrdinalIgnoreCase),
+            KnownTerms = KnownTermsCached,
         };
         _cleaner = new LlamaCleaner(AppPaths.Models);
         _pipeline = new DictationPipeline(_router, new CleanupService(_cleaner) { UseVocabulary = () => _settings.VocabularyCleanup }, LoadDictionary())
@@ -480,6 +494,21 @@ public partial class App : Application
             RomanOutput = () => _settings.RomanOutput,
         };
         _ = PrepareModeAsync(mode);
+    }
+
+    private CoreDictionary? _knownFor;
+    private IReadOnlySet<string> _known = new HashSet<string>();
+
+    /// <summary>The dictionary's terms as a set, rebuilt only when the dictionary itself was replaced (this is asked for every sentence).</summary>
+    private IReadOnlySet<string> KnownTermsCached()
+    {
+        var dictionary = _pipeline!.Dictionary;
+        if (!ReferenceEquals(dictionary, _knownFor))
+        {
+            _known = dictionary.Terms.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            _knownFor = dictionary;
+        }
+        return _known;
     }
 
     /// <summary>Loads everything a speech mode needs: each language's recogniser, plus language detection for the auto modes.</summary>
@@ -515,10 +544,24 @@ public partial class App : Application
         catch (Exception e) { DiagLog.Write("cleanup warm-up failed: " + e.Message); }
     }
 
-    private CoreDictionary LoadDictionary()
+    private CoreDictionary LoadDictionary() => TryLoadDictionary() ?? CoreDictionary.Parse("", _settings.SoundAlikeMatching);
+
+    /// <summary>The dictionary file as it is now, or null when it cannot be read this moment (an editor holds it): callers keep what they have.</summary>
+    private CoreDictionary? TryLoadDictionary()
     {
         try { return CoreDictionary.Parse(File.ReadAllText(AppPaths.Dictionary), _settings.SoundAlikeMatching); }
-        catch (IOException) { return CoreDictionary.Parse("", _settings.SoundAlikeMatching); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>Swaps in the edited dictionary, trying again for a moment if the file is still locked. A failed read never empties the dictionary.</summary>
+    private async Task ReloadDictionaryAsync()
+    {
+        for (var attempt = 0; attempt < 5 && !_exit.IsCancellationRequested; attempt++)
+        {
+            if (TryLoadDictionary() is { } loaded && _pipeline != null) { _pipeline.Dictionary = loaded; return; }
+            await Task.Delay(200);
+        }
+        DiagLog.Write("dictionary: could not be read after an edit; keeping the previous rules");
     }
 
     /// <summary>How casual this dictation should read: from the program in front when that setting is on, otherwise casual.</summary>
@@ -596,17 +639,24 @@ public partial class App : Application
     {
         _settings.SoundAlikeMatching = on;
         _settings.Save();
-        if (_pipeline != null) _pipeline.Dictionary = LoadDictionary();
+        if (_pipeline != null && TryLoadDictionary() is { } reloaded) _pipeline.Dictionary = reloaded;
         SettingsChanged?.Invoke();
     }
 
     private void WatchDictionary()
     {
         _watcher = new FileSystemWatcher(AppPaths.Root, Path.GetFileName(AppPaths.Dictionary)) { EnableRaisingEvents = true };
+        var edits = 0;
         _watcher.Changed += async (_, _) =>
         {
-            await Task.Delay(300); // editors write in several steps
-            if (_pipeline != null) _pipeline.Dictionary = LoadDictionary();
+            // Editors write in several steps and each one raises an event: only the last of a burst reloads.
+            var mine = Interlocked.Increment(ref edits);
+            try
+            {
+                await Task.Delay(300);
+                if (mine == Volatile.Read(ref edits)) await ReloadDictionaryAsync();
+            }
+            catch (Exception e) { DiagLog.Write("dictionary reload failed: " + e.Message); } // async void: nothing may escape
         };
     }
 
@@ -657,7 +707,7 @@ public partial class App : Application
     private void StartAudioAndController()
     {
         _mic = new WaveInMic();
-        var recorder = _recorder = new Recorder(_mic, new PreRoll(16000, 500));
+        var recorder = _recorder = new Recorder(_mic, new PreRoll(16000, 500), keepAudio: false);
         // No Arm() here: the microphone stays closed until a dictation starts or the wake word is switched on.
         _clipboard = new Win32Clipboard(_overlay.Handle);
         // Each dictation gets a session that recognises sentences while you are still speaking.
@@ -814,37 +864,34 @@ public partial class App : Application
 
     // ---- second launch -------------------------------------------------------------------------------------------
 
+    private RegisteredWaitHandle? _showWait;
+
+    /// <summary>Shows the window when a second copy is started. The system wakes us for it: nothing polls.</summary>
     private void WatchForSecondLaunch()
     {
-        _ = Task.Run(() =>
+        _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent!, (_, _) => Dispatcher.BeginInvoke(() =>
         {
-            while (!_exit.IsCancellationRequested)
-            {
-                if (!_showEvent!.WaitOne(500)) continue;
-                Dispatcher.BeginInvoke(() =>
-                {
-                    SetBarVisible(true);
-                    ShowMainWindow();
-                });
-            }
-        });
+            SetBarVisible(true);
+            ShowMainWindow();
+        }), null, Timeout.Infinite, executeOnlyOnce: false);
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
         _exit.Cancel();
+        _showWait?.Unregister(null);
         _hook?.Dispose();
         _mic?.Dispose();
         _watcher?.Dispose();
+        try { _controller?.Dispose(); } catch (AggregateException) { } // first: its worker may be inside a model
+        StopWakeWord();
+        _learner?.Dispose();
         _engines?.Dispose();
         _lid?.Dispose();
-        _learner?.Dispose();
-        StopWakeWord();
         _cleaner?.Dispose();
         _http?.Dispose();
         _tray?.Dispose();
         _clipboard?.Dispose();
-        try { _controller?.Dispose(); } catch (AggregateException) { }
         _mutex?.Dispose();
         base.OnExit(e);
     }

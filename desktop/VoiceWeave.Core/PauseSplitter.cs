@@ -37,7 +37,8 @@ public static class PauseSplitter
             rms[f] = Math.Sqrt(sum / frame);
         }
 
-        var sorted = rms.OrderBy(x => x).ToArray();
+        var sorted = (double[])rms.Clone(); // runs every quarter second over everything buffered: a plain array sort, no LINQ garbage
+        Array.Sort(sorted);
         var floor = sorted[(int)(sorted.Length * 0.10)];
         var loud = sorted[Math.Min(sorted.Length - 1, (int)(sorted.Length * 0.95))];
         // When there is no quiet stretch at all (continuous speech) the "floor" is really speech, so never let it

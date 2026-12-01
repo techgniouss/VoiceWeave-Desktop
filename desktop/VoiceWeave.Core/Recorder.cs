@@ -12,12 +12,15 @@ public interface IAudioSource : IDisposable
 /// Keeps the last moments of audio in a pre-roll ring while armed, so an utterance starts with the audio
 /// from just before the key press; then collects the utterance until it ends.
 /// </summary>
-public sealed class Recorder(IAudioSource source, PreRoll preRoll)
+/// <param name="keepAudio">Also keep a copy of the whole utterance for <see cref="EndUtterance"/>. The app does not need one
+/// (the dictation session gets the audio as it arrives), and it would grow by 4 MB a minute for nothing.</param>
+public sealed class Recorder(IAudioSource source, PreRoll preRoll, bool keepAudio = true)
 {
     private readonly object _gate = new();
     private readonly List<float> _utterance = new();
     private bool _armed;
     private bool _recording;
+    private int _length;
 
     /// <summary>Raised with the audio of the current utterance as it arrives (first the pre-roll, then each new piece).</summary>
     public event Action<float[]>? UtteranceSamples;
@@ -42,6 +45,7 @@ public sealed class Recorder(IAudioSource source, PreRoll preRoll)
             _armed = false;
             _recording = false;
             _utterance.Clear();
+            _length = 0;
             preRoll.Take();
         }
     }
@@ -59,7 +63,8 @@ public sealed class Recorder(IAudioSource source, PreRoll preRoll)
         {
             _utterance.Clear();
             lead = preRoll.Take();
-            _utterance.AddRange(lead);
+            if (keepAudio) _utterance.AddRange(lead);
+            _length = lead.Length;
             _recording = true;
         }
         if (lead.Length > 0) UtteranceSamples?.Invoke(lead);
@@ -72,6 +77,7 @@ public sealed class Recorder(IAudioSource source, PreRoll preRoll)
             _recording = false;
             var result = _utterance.ToArray();
             _utterance.Clear();
+            _length = 0;
             return result;
         }
     }
@@ -82,11 +88,12 @@ public sealed class Recorder(IAudioSource source, PreRoll preRoll)
         {
             _recording = false;
             _utterance.Clear();
+            _length = 0;
         }
     }
 
     /// <summary>Samples collected so far in the current utterance (for the live waveform).</summary>
-    public int UtteranceLength { get { lock (_gate) return _utterance.Count; } }
+    public int UtteranceLength { get { lock (_gate) return _length; } }
 
     private void OnSamples(float[] samples)
     {
@@ -95,7 +102,11 @@ public sealed class Recorder(IAudioSource source, PreRoll preRoll)
         {
             if (!_armed) return;
             recording = _recording;
-            if (recording) _utterance.AddRange(samples);
+            if (recording)
+            {
+                if (keepAudio) _utterance.AddRange(samples);
+                _length += samples.Length;
+            }
             else preRoll.Push(samples);
         }
         if (recording) UtteranceSamples?.Invoke(samples);

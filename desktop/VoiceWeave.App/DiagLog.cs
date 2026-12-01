@@ -20,7 +20,11 @@ public static class DiagLog
             {
                 Directory.CreateDirectory(AppPaths.Root);
                 if (File.Exists(Path) && new FileInfo(Path).Length > MaxBytes)
-                    File.WriteAllLines(Path, File.ReadLines(Path).Skip(File.ReadLines(Path).Count() / 2));
+                {
+                    // Read it all first: writing to a file while a lazy reader still has it open fails, and truncated it.
+                    var lines = File.ReadAllLines(Path);
+                    File.WriteAllLines(Path, lines.Skip(lines.Length / 2));
+                }
                 File.AppendAllText(Path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}  {line}{Environment.NewLine}");
             }
         }

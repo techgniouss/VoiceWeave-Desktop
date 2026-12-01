@@ -164,6 +164,75 @@ public class ModelManagerTests : IDisposable
         Assert.Equal(body, await File.ReadAllBytesAsync(path));
     }
 
+    // Sends the first half of the body, then goes silent (a dead connection that never closes).
+    private sealed class StallingServer(byte[] body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(body, ct)) });
+    }
+
+    private sealed class StallingStream(byte[] body, CancellationToken ct) : Stream
+    {
+        private int _pos;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_pos >= body.Length / 2) { await Task.Delay(Timeout.Infinite, cancellationToken); return 0; }
+            var n = Math.Min(buffer.Length, body.Length / 2 - _pos);
+            body.AsMemory(_pos, n).CopyTo(buffer);
+            _pos += n;
+            return n;
+        }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task ConnectionGoesSilent_FailsInsteadOfWaitingForever_AndKeepsTheHalfForResuming()
+    {
+        var body = Enumerable.Range(0, 4000).Select(i => (byte)(i * 11)).ToArray();
+        var mm = new ModelManager(new HttpClient(new StallingServer(body)), stallTimeout: TimeSpan.FromMilliseconds(300));
+        var spec = new ModelSpec("m.bin", "http://x/m", Sha(body), body.Length);
+        var task = mm.EnsureAsync(spec, _dir);
+        var finished = await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(10)));
+        Assert.Same(task, finished);
+        await Assert.ThrowsAsync<IOException>(() => task);
+        Assert.False(File.Exists(Path.Combine(_dir, "m.bin")));
+        Assert.True(new FileInfo(Path.Combine(_dir, "m.bin.part")).Length > 0); // what arrived is kept, the next try resumes it
+    }
+
+    // Counts downloads and holds each one open for a moment so two callers overlap.
+    private sealed class SlowServer(byte[] body) : HttpMessageHandler
+    {
+        public int Requests;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Requests);
+            await Task.Delay(300, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) };
+        }
+    }
+
+    [Fact]
+    public async Task TwoCallersForTheSameFile_DownloadItOnce()
+    {
+        var body = Enumerable.Range(0, 3000).Select(i => (byte)(i * 13)).ToArray();
+        var server = new SlowServer(body);
+        var mm = new ModelManager(new HttpClient(server));
+        var spec = new ModelSpec("m.bin", "http://x/m", Sha(body), body.Length);
+        var both = await Task.WhenAll(mm.EnsureAsync(spec, _dir), mm.EnsureAsync(spec, _dir));
+        Assert.Equal(1, server.Requests);
+        Assert.Equal(both[0], both[1]);
+        Assert.Equal(body, await File.ReadAllBytesAsync(both[0]));
+    }
+
     [Fact]
     public async Task NameWithSubfolder_CreatesTheFolder()
     {

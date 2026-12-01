@@ -72,4 +72,21 @@ public class RecorderTests
         rec.BeginUtterance();
         Assert.Empty(rec.EndUtterance());
     }
+
+    [Fact]
+    public void WithoutKeepingAudio_NothingIsCopied_ButTheLengthAndLiveSamplesStillWork()
+    {
+        var src = new FakeAudio();
+        var rec = new Recorder(src, new PreRoll(10, 1000), keepAudio: false);
+        var live = new List<float>();
+        rec.UtteranceSamples += s => live.AddRange(s);
+        rec.Arm();
+        src.Emit(1, 2, 3);
+        rec.BeginUtterance();
+        src.Emit(4, 5);
+        Assert.Equal(5, rec.UtteranceLength);
+        Assert.Equal(new float[] { 1, 2, 3, 4, 5 }, live);
+        Assert.Empty(rec.EndUtterance());
+        Assert.Equal(0, rec.UtteranceLength);
+    }
 }

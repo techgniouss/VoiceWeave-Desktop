@@ -223,4 +223,95 @@ public class PipelineSessionTests
         var r = pipeline.Run(Tone(2), VoiceWeave.Engine.Tone.Casual);
         Assert.True(r.AsrTime >= TimeSpan.FromMilliseconds(25));
     }
+
+    // ---- the pause search runs off the microphone thread: it must find exactly what it found before, and never hang ----
+
+    private sealed class RecordingAsr : IAsr
+    {
+        public readonly List<int> Lengths = new();
+        public string Transcribe(float[] pcm) { lock (Lengths) Lengths.Add(pcm.Length); return "word"; }
+        public void Dispose() { }
+    }
+
+    private static float[] Dialogue() => Join(Tone(2.0), Silence(0.9), Tone(3.0), Silence(0.7), Tone(1.2), Silence(1.5), Tone(30), Silence(0.8), Tone(0.9));
+
+    private static List<int> DirectSegmentLengths(float[] audio, int chunk)
+    {
+        var seg = new LiveSegmenter(Rate);
+        var lengths = new List<int>();
+        for (var i = 0; i < audio.Length; i += chunk)
+            lengths.AddRange(seg.Feed(audio[i..Math.Min(audio.Length, i + chunk)]).Select(x => x.Length));
+        lengths.AddRange(seg.Flush().Select(x => x.Length));
+        return lengths;
+    }
+
+    [Theory]
+    [InlineData(480)]    // 30 ms, as the microphone delivers
+    [InlineData(1600)]   // 100 ms
+    [InlineData(16000)]  // one second
+    public void SessionFindsExactlyTheSegmentsTheSegmenterFindsOnItsOwn(int chunk)
+    {
+        var audio = Dialogue();
+        var asr = new RecordingAsr();
+        var session = Pipeline(asr, new CleanupService(new CountingCleaner())).StartSession(VoiceWeave.Engine.Tone.Casual);
+        for (var i = 0; i < audio.Length; i += chunk) session.Feed(audio[i..Math.Min(audio.Length, i + chunk)]);
+        session.Finish();
+        Assert.Equal(DirectSegmentLengths(audio, chunk), asr.Lengths); // same pieces, same order
+    }
+
+    [Fact]
+    public void FeedCostsTheMicrophoneThreadAlmostNothing()
+    {
+        var audio = Join(Tone(60)); // a minute of unbroken speech, the worst case for the pause search
+        var chunks = Enumerable.Range(0, audio.Length / 480).Select(i => audio[(i * 480)..((i + 1) * 480)]).ToArray();
+
+        var direct = System.Diagnostics.Stopwatch.StartNew();
+        var seg = new LiveSegmenter(Rate);
+        foreach (var c in chunks) seg.Feed(c);
+        direct.Stop();
+
+        var session = Pipeline(new RecordingAsr(), new CleanupService(new CountingCleaner())).StartSession(VoiceWeave.Engine.Tone.Casual);
+        var queued = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var c in chunks) session.Feed(c);
+        queued.Stop();
+        session.Cancel();
+        Console.WriteLine($"mic-thread time for 60 s of speech: segmenting inline {direct.ElapsedMilliseconds} ms, queued {queued.ElapsedMilliseconds} ms");
+        Assert.True(queued.ElapsedMilliseconds < direct.ElapsedMilliseconds / 3 + 5);
+    }
+
+    [Fact]
+    public void CancelWhileAudioIsStillArriving_NeverHangs_AndFinishStillReturns()
+    {
+        for (var round = 0; round < 20; round++)
+        {
+            var session = Pipeline(new RecordingAsr(), new CleanupService(new CountingCleaner())).StartSession(VoiceWeave.Engine.Tone.Casual);
+            var feeder = Task.Run(() => { for (var i = 0; i < 400; i++) session.Feed(Tone(0.03)); });
+            Thread.Sleep(round % 5);
+            session.Cancel();
+            Assert.True(feeder.Wait(TimeSpan.FromSeconds(5)));
+            var finish = Task.Run(session.Finish);
+            Assert.True(finish.Wait(TimeSpan.FromSeconds(5)), "Finish hung after Cancel");
+        }
+    }
+
+    [Fact]
+    public void FinishWhileAnotherThreadStillFeeds_DoesNotThrowOrHang()
+    {
+        for (var round = 0; round < 20; round++)
+        {
+            var session = Pipeline(new RecordingAsr(), new CleanupService(new CountingCleaner())).StartSession(VoiceWeave.Engine.Tone.Casual);
+            var feeder = Task.Run(() => { for (var i = 0; i < 400; i++) session.Feed(Tone(0.03)); });
+            var finish = Task.Run(session.Finish);
+            Assert.True(finish.Wait(TimeSpan.FromSeconds(10)), "Finish hung");
+            Assert.True(feeder.Wait(TimeSpan.FromSeconds(5)));
+        }
+    }
+
+    [Fact]
+    public void ASegmenterFailure_ComesBackFromFinish_NotLostOnABackgroundThread()
+    {
+        var session = Pipeline(new RecordingAsr(), new CleanupService(new CountingCleaner())).StartSession(VoiceWeave.Engine.Tone.Casual);
+        session.Feed(null!); // cannot be segmented
+        Assert.ThrowsAny<Exception>(() => session.Finish());
+    }
 }

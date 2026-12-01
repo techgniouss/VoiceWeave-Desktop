@@ -84,7 +84,9 @@ public sealed class PipelineSession
     private readonly Tone _tone;
     private readonly Func<Task> _ready;
     private readonly LiveSegmenter _segmenter = new(DictationPipeline.SampleRate);
+    private readonly Channel<float[]> _audioIn = Channel.CreateUnbounded<float[]>(new UnboundedChannelOptions { SingleReader = true });
     private readonly Channel<float[]> _segments = Channel.CreateUnbounded<float[]>();
+    private readonly Task _segmenting;
     private readonly List<DictationPipeline.Piece> _pieces = new();
     private readonly Task _worker;
     private readonly object _gate = new();
@@ -98,17 +100,35 @@ public sealed class PipelineSession
         _owner = owner;
         _tone = tone;
         _ready = ready;
+        _segmenting = Task.Run(SegmentAsync);
         _worker = Task.Run(WorkAsync);
     }
 
-    /// <summary>Adds audio (16 kHz mono). Cheap enough to call from the audio thread.</summary>
+    /// <summary>Adds audio (16 kHz mono). Only queues it: the pause search runs on a background thread, never on the microphone's.</summary>
     public void Feed(float[] samples)
     {
         lock (_gate)
         {
             if (_finished || _cancelled) return;
-            foreach (var segment in _segmenter.Feed(samples)) _segments.Writer.TryWrite(segment);
+            _audioIn.Writer.TryWrite(samples);
         }
+    }
+
+    /// <summary>Finds the pauses in the queued audio and hands each finished stretch of speech on, in order.</summary>
+    private async Task SegmentAsync()
+    {
+        try
+        {
+            await foreach (var samples in _audioIn.Reader.ReadAllAsync())
+            {
+                if (_cancelled) return;
+                foreach (var segment in _segmenter.Feed(samples)) _segments.Writer.TryWrite(segment);
+            }
+            if (_cancelled) return;
+            foreach (var tail in _segmenter.Flush()) _segments.Writer.TryWrite(tail); // all the audio is in: the last words
+        }
+        catch (Exception e) { _error ??= e; }
+        finally { _segments.Writer.TryComplete(); }
     }
 
     /// <summary>Processes the last words, waits for everything and returns the finished text. Rethrows a recognition failure.</summary>
@@ -116,13 +136,10 @@ public sealed class PipelineSession
     {
         lock (_gate)
         {
-            if (!_finished && !_cancelled)
-            {
-                foreach (var tail in _segmenter.Flush()) _segments.Writer.TryWrite(tail);
-            }
             _finished = true;
-            _segments.Writer.TryComplete();
+            _audioIn.Writer.TryComplete();
         }
+        _segmenting.GetAwaiter().GetResult();
         _worker.GetAwaiter().GetResult();
         if (_error != null) ExceptionDispatchInfo.Capture(_error).Throw();
 
@@ -152,7 +169,7 @@ public sealed class PipelineSession
     public void Cancel()
     {
         _cancelled = true;
-        lock (_gate) _segments.Writer.TryComplete();
+        lock (_gate) { _audioIn.Writer.TryComplete(); _segments.Writer.TryComplete(); }
     }
 
     private async Task WorkAsync()
