@@ -50,6 +50,9 @@ public sealed class Settings
     /// <summary>Choose how casual the cleaned-up text is from the program being typed into (chat relaxed, mail formal). Off by default.</summary>
     public bool ToneByApp { get; set; }
 
+    /// <summary>Keep the speech and cleanup models in memory all the time (about 1.5 GB) so dictation starts instantly. Off: they load when you start dictating and are released after a few idle minutes.</summary>
+    public bool KeepModelsLoaded { get; set; }
+
     /// <summary>Use a smaller, quicker 4-bit copy of the cleanup model (made once on this computer). Its answers differ slightly, so off by default.</summary>
     public bool FasterCleanup { get; set; }
 

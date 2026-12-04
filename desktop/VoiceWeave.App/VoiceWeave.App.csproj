@@ -13,6 +13,10 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <!-- English UI only: skip the ~10 translated satellite resource folders. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Memory: a background GC thread and its extra heap are not worth it for a tray app that is idle most of the time. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <TieredPGO>false</TieredPGO>
   </PropertyGroup>
 
   <ItemGroup>

@@ -16,7 +16,7 @@ public sealed class LlamaCleaner : ICleaner
 
     private string _modelPath;
     private readonly int _threads;
-    private readonly TimeSpan _idleUnload;
+    private TimeSpan _idleUnload;
     private readonly object _gate = new();
     private LLamaWeights? _weights;
     private ModelParams? _params;
@@ -26,8 +26,37 @@ public sealed class LlamaCleaner : ICleaner
     {
         _modelPath = Path.Combine(modelDir, File.Name);
         _threads = threads;
-        // Loading takes several seconds, so keep the model (about 0.7 GB) ready for a working session.
-        _idleUnload = idleUnload ?? TimeSpan.FromHours(3);
+        // The model takes about 0.7 GB while loaded and a few seconds to load, so it is kept for a burst of dictation and then released.
+        _idleUnload = idleUnload ?? DefaultIdleUnload;
+    }
+
+    public static readonly TimeSpan DefaultIdleUnload = TimeSpan.FromMinutes(5);
+
+    /// <summary>Raised after the model was released, so the caller can hand the freed memory back to Windows.</summary>
+    public event Action? Unloaded;
+
+    /// <summary>How long the model may sit unused before it is released. <see cref="Timeout.InfiniteTimeSpan"/> keeps it loaded for good.</summary>
+    public TimeSpan IdleUnload
+    {
+        get { lock (_gate) return _idleUnload; }
+        set
+        {
+            lock (_gate)
+            {
+                _idleUnload = value;
+                if (_weights != null) _idleTimer?.Change(value, Timeout.InfiniteTimeSpan);
+            }
+        }
+    }
+
+    /// <summary>Loads the model now (a few seconds) if it is not loaded, so the next sentence is not held up. Safe to call often.</summary>
+    public void Warm()
+    {
+        lock (_gate)
+        {
+            EnsureLoaded();
+            _idleTimer?.Change(_idleUnload, Timeout.InfiniteTimeSpan);
+        }
     }
 
     /// <summary>Switches to another copy of the model (the smaller one, or back). The old one is unloaded; the new one loads on the next sentence.</summary>
@@ -36,9 +65,11 @@ public sealed class LlamaCleaner : ICleaner
         lock (_gate)
         {
             if (string.Equals(path, _modelPath, StringComparison.OrdinalIgnoreCase)) return;
+            var wasLoaded = _weights != null;
             _weights?.Dispose();
             _weights = null;
             _modelPath = path;
+            if (wasLoaded) Unloaded?.Invoke();
         }
     }
 
@@ -83,16 +114,21 @@ public sealed class LlamaCleaner : ICleaner
         // A sentence and its cleaned copy fit easily in 512 tokens; a smaller context is quicker to set up for every call.
         _params = new ModelParams(_modelPath) { ContextSize = 512, GpuLayerCount = 0, Threads = _threads, FlashAttention = true };
         _weights = LLamaWeights.LoadFromFile(_params);
-        _idleTimer ??= new Timer(_ => Unload(), null, _idleUnload, Timeout.InfiniteTimeSpan);
+        if (_idleTimer == null) _idleTimer = new Timer(_ => Unload(), null, _idleUnload, Timeout.InfiniteTimeSpan);
+        else _idleTimer.Change(_idleUnload, Timeout.InfiniteTimeSpan);
     }
 
-    private void Unload()
+    /// <summary>Releases the model now. The next sentence that needs it loads it again.</summary>
+    public void Unload()
     {
+        bool was;
         lock (_gate)
         {
+            was = _weights != null;
             _weights?.Dispose();
             _weights = null;
         }
+        if (was) Unloaded?.Invoke();
     }
 
     public void Dispose()

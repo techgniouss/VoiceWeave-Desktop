@@ -46,6 +46,20 @@ public class LanguageIdManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task UnloadIdle_ReleasesTheModel_AndTheIdentifierLoadsItAgainWhenUsed()
+    {
+        var (m, server) = Rig();
+        await m.EnsureReadyAsync();
+        var identifier = m.Current!;
+
+        Assert.True(m.UnloadIdle(TimeSpan.Zero));
+        Assert.NotNull(m.Current); // still offered: it is only asleep
+        Assert.Equal("en", identifier.Identify(new float[16000]));
+        Assert.Equal(1, server.Requests); // loaded again from the files on disk
+        Assert.False(m.UnloadIdle(TimeSpan.FromMinutes(5)));
+    }
+
+    [Fact]
     public async Task ConcurrentCalls_ShareOneDownload()
     {
         var (m, server) = Rig();

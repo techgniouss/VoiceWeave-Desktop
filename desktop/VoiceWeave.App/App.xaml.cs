@@ -113,7 +113,7 @@ public partial class App : Application
         InitEngines();
         StartAudioAndController();
         _ = ApplyWakeWordAsync();
-        if (_settings.FasterCleanup) _ = ApplyFasterCleanupAsync();
+        if (_settings.FasterCleanup) _ = ApplyFasterCleanupAsync(loadNow: _settings.KeepModelsLoaded);
         WireOverlay();
         StartHotkey();
         WatchDictionary();
@@ -138,6 +138,7 @@ public partial class App : Application
     /// <summary>The window was closed with the X: the app keeps running in the tray. Say so once.</summary>
     internal void MainWindowHidden()
     {
+        MemoryTrim.Soon();
         if (_settings.TrayHintShown) return;
         _settings.TrayHintShown = true;
         _settings.Save();
@@ -489,6 +490,10 @@ public partial class App : Application
             KnownTerms = KnownTermsCached,
         };
         _cleaner = new LlamaCleaner(AppPaths.Models);
+        ApplyMemorySettings();
+        _engines.Unloaded += MemoryTrim.Soon;
+        _lid.Unloaded += MemoryTrim.Soon;
+        _cleaner.Unloaded += MemoryTrim.Soon;
         _pipeline = new DictationPipeline(_router, new CleanupService(_cleaner) { UseVocabulary = () => _settings.VocabularyCleanup }, LoadDictionary())
         {
             RomanOutput = () => _settings.RomanOutput,
@@ -511,6 +516,39 @@ public partial class App : Application
         return _known;
     }
 
+    /// <summary>Models sit in memory only while they are being used, unless the user asked to keep them loaded for an instant start.</summary>
+    private void ApplyMemorySettings()
+    {
+        var idle = _settings.KeepModelsLoaded ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(5);
+        _engines.IdleUnload = idle;
+        _lid.IdleUnload = idle;
+        _cleaner.IdleUnload = idle;
+    }
+
+    public void SetKeepModelsLoaded(bool on)
+    {
+        _settings.KeepModelsLoaded = on;
+        _settings.Save();
+        ApplyMemorySettings();
+        SettingsChanged?.Invoke();
+        if (on) _ = PrepareModeAsync(SpeechModes.Parse(_settings.Language)); // load them now rather than at the next dictation
+        else MemoryTrim.Soon();
+    }
+
+    /// <summary>Makes sure the files of a mode are on disk, without loading any of them into memory.</summary>
+    private async Task DownloadModeAsync(SpeechMode mode, IProgress<double>? progress = null)
+    {
+        foreach (var language in SpeechModes.Needs(mode)) await _engines.EnsureDownloadedAsync(language, progress, _exit.Token);
+        if (SpeechModes.IsAuto(mode)) await _lid.EnsureDownloadedAsync(progress, _exit.Token);
+    }
+
+    /// <summary>A dictation is starting: load what it needs (the cleanup model in the background, so recognition is not held up by it).</summary>
+    private Task ReadyForDictationAsync(SpeechMode mode)
+    {
+        if (SpeechModes.Needs(mode).Contains(Language.English)) _ = Task.Run(WarmCleanup);
+        return EnsureModeAsync(mode);
+    }
+
     /// <summary>Loads everything a speech mode needs: each language's recogniser, plus language detection for the auto modes.</summary>
     private async Task EnsureModeAsync(SpeechMode mode, IProgress<double>? progress = null)
     {
@@ -525,10 +563,18 @@ public partial class App : Application
         try
         {
             var progress = new Progress<double>(p => { if (p is > 0 and < 1) Status($"{name}: downloading {p:P0}", toast: true); });
-            var loaded = SpeechModes.Needs(mode).All(_engines.IsReady) && (!SpeechModes.IsAuto(mode) || _lid.Current != null);
-            if (!loaded) Status($"Loading {name}…", toast: true);
-            await EnsureModeAsync(mode, progress);
-            if (SpeechModes.Needs(mode).Contains(Language.English)) _ = Task.Run(WarmCleanup);
+            if (_settings.KeepModelsLoaded)
+            {
+                var loaded = SpeechModes.Needs(mode).All(_engines.IsReady) && (!SpeechModes.IsAuto(mode) || _lid.Current != null);
+                if (!loaded) Status($"Loading {name}…", toast: true);
+                await EnsureModeAsync(mode, progress);
+                if (SpeechModes.Needs(mode).Contains(Language.English)) _ = Task.Run(WarmCleanup);
+            }
+            else
+            {
+                // Only make sure the files are there. The models load when a dictation starts and are released when idle.
+                await DownloadModeAsync(mode, progress);
+            }
             Status(mode == SpeechMode.English ? "Ready: hold Ctrl+Win to dictate" : $"{name} ready: hold Ctrl+Win to dictate", toast: true);
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -540,7 +586,7 @@ public partial class App : Application
     /// <summary>Loads the cleanup model now (a few seconds) so the first sentence that needs it is not delayed.</summary>
     private void WarmCleanup()
     {
-        try { _cleaner.Clean("um hello", Tone.Casual); DiagLog.Write("cleanup model warmed up"); }
+        try { _cleaner.Warm(); DiagLog.Write("cleanup model loaded"); }
         catch (Exception e) { DiagLog.Write("cleanup warm-up failed: " + e.Message); }
     }
 
@@ -581,7 +627,7 @@ public partial class App : Application
         _settings.FasterCleanup = on;
         _settings.Save();
         SettingsChanged?.Invoke();
-        _ = ApplyFasterCleanupAsync();
+        _ = ApplyFasterCleanupAsync(loadNow: true);
     }
 
     private void SetFasterStatus(string text)
@@ -592,7 +638,7 @@ public partial class App : Application
     }
 
     /// <summary>Switches the cleanup model to the smaller copy (making it first if needed) or back to the standard one, and falls back if it will not load.</summary>
-    private async Task ApplyFasterCleanupAsync()
+    private async Task ApplyFasterCleanupAsync(bool loadNow)
     {
         await _fasterGate.WaitAsync();
         var standard = Path.Combine(AppPaths.Models, LlamaCleaner.File.Name);
@@ -607,7 +653,8 @@ public partial class App : Application
                 await FasterCleanupModel.EnsureAsync(AppPaths.Models, _exit.Token);
             }
             _cleaner.UseModel(FasterCleanupModel.Path(AppPaths.Models));
-            await Task.Run(() => _cleaner.Clean("um hello", Tone.Casual), _exit.Token); // loads it now; a damaged file fails here, not mid-dictation
+            // Loading it now means a damaged file fails here, not mid-dictation. At start-up it waits for the first dictation instead.
+            if (loadNow) await Task.Run(() => { _cleaner.Warm(); if (!_settings.KeepModelsLoaded) _cleaner.Unload(); }, _exit.Token);
             SetFasterStatus("Faster cleanup is on");
         }
         catch (OperationCanceledException) { }
@@ -712,7 +759,7 @@ public partial class App : Application
         _clipboard = new Win32Clipboard(_overlay.Handle);
         // Each dictation gets a session that recognises sentences while you are still speaking.
         _controller = new DictationController(recorder,
-            () => _pipeline!.StartSession(ToneNow(), () => EnsureModeAsync(SpeechModes.Parse(_settings.Language))),
+            () => _pipeline!.StartSession(ToneNow(), () => ReadyForDictationAsync(SpeechModes.Parse(_settings.Language))),
             _clipboard, new SendInputPaster(), FocusProbe.Get, TimeSpan.FromMilliseconds(150));
 
         // Self-learning: after a paste, watch that stretch of the text box and turn the user's fixes into dictionary rules.

@@ -165,6 +165,103 @@ public class EngineManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task UnloadIdle_ReleasesTheEngine_AndItLoadsAgainFromDiskWhenUsed()
+    {
+        var (m, http, created) = Rig();
+        await m.EnsureReadyAsync(Language.Telugu);
+        var handle = m.Get(Language.Telugu);
+
+        Assert.Equal(1, m.UnloadIdle(TimeSpan.Zero));
+        Assert.False(m.IsReady(Language.Telugu));
+
+        Assert.Equal("x", handle.Transcribe(new float[16000])); // the handle taken before the unload still works
+        Assert.True(m.IsReady(Language.Telugu));
+        Assert.Equal(2, created[0]);
+        Assert.Equal(2, http.Requests); // the files were not downloaded a second time
+    }
+
+    [Fact]
+    public async Task Get_AfterAnUnloadThatHappenedBeforeAnyUse_StillReturnsAWorkingHandle()
+    {
+        var (m, _, created) = Rig();
+        await m.EnsureReadyAsync(Language.Telugu);
+        m.UnloadIdle(TimeSpan.Zero);
+        Assert.Equal("x", m.Get(Language.Telugu).Transcribe(new float[16000]));
+        Assert.Equal(2, created[0]);
+    }
+
+    [Fact]
+    public async Task UnloadIdle_KeepsAnEngineThatWasUsedRecently()
+    {
+        var (m, _, created) = Rig();
+        await m.EnsureReadyAsync(Language.Telugu);
+        Assert.Equal(0, m.UnloadIdle(TimeSpan.FromMinutes(5)));
+        Assert.True(m.IsReady(Language.Telugu));
+        Assert.Equal(1, created[0]);
+    }
+
+    [Fact]
+    public async Task UnloadIdle_RaisesUnloaded_OnlyWhenSomethingWasReleased()
+    {
+        var (m, _, _) = Rig();
+        var raised = 0;
+        m.Unloaded += () => raised++;
+        await m.EnsureReadyAsync(Language.Telugu);
+        m.UnloadIdle(TimeSpan.FromMinutes(5));
+        Assert.Equal(0, raised);
+        m.UnloadIdle(TimeSpan.Zero);
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
+    public async Task UnloadIdle_NeverReleasesAnEngineThatIsRecognisingRightNow()
+    {
+        var entered = new ManualResetEventSlim();
+        var proceed = new ManualResetEventSlim();
+        var disposed = false;
+        var a = new byte[] { 1 };
+        var http = new Files(new() { ["/a"] = a });
+        var calls = 0;
+        var packs = new Dictionary<Language, LanguagePack>
+        {
+            [Language.Telugu] = new(Language.Telugu, new[] { new ModelSpec("te/a.bin", "http://h/a", Sha(a), a.Length) },
+                dir => new SlowAsr(() =>
+                {
+                    if (Interlocked.Increment(ref calls) == 1) return; // the warm-up
+                    entered.Set();
+                    proceed.Wait();
+                }, () => disposed = true)),
+        };
+        var m = new EngineManager(new ModelManager(new HttpClient(http)), _dir, l => packs[l]);
+        await m.EnsureReadyAsync(Language.Telugu);
+
+        var work = Task.Run(() => m.Get(Language.Telugu).Transcribe(new float[16000]));
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+        Assert.Equal(0, m.UnloadIdle(TimeSpan.Zero));
+        Assert.False(disposed);
+        proceed.Set();
+        await work;
+        Assert.Equal(1, m.UnloadIdle(TimeSpan.Zero));
+        Assert.True(disposed);
+    }
+
+    private sealed class SlowAsr(Action onTranscribe, Action onDispose) : IAsr
+    {
+        public string Transcribe(float[] pcm) { onTranscribe(); return "x"; }
+        public void Dispose() => onDispose();
+    }
+
+    [Fact]
+    public async Task EnsureDownloaded_FetchesTheFiles_WithoutLoadingTheEngine()
+    {
+        var (m, http, created) = Rig();
+        await m.EnsureDownloadedAsync(Language.Telugu);
+        Assert.Equal(2, http.Requests);
+        Assert.Equal(0, created[0]);
+        Assert.False(m.IsReady(Language.Telugu));
+    }
+
+    [Fact]
     public void Get_BeforeReady_Throws()
     {
         var (m, _, _) = Rig();
