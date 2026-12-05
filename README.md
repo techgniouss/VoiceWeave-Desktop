@@ -31,7 +31,7 @@ Opening VoiceWeave shows its window: **Home** (welcome, language, a box to try d
 
 ## Requirements
 
-Windows 10 or 11 (64-bit), a CPU with AVX2, about 2 GB of free RAM while dictating (the models load when you start and are released after five idle minutes, or twenty for the cleanup model, so the app uses little memory in between; Settings has a switch to keep them loaded) and 1.5 GB of disk space for the models.
+Windows 10 or 11 (64-bit), a CPU with AVX2, about 2 GB of free RAM while dictating (the models load when you start and are released after thirty idle minutes, so the app uses little memory in between; Settings has a switch to keep them loaded) and 1.5 GB of disk space for the models.
 
 ## Build from source
 

@@ -519,11 +519,11 @@ public partial class App : Application
     /// <summary>Models sit in memory only while they are being used, unless the user asked to keep them loaded for an instant start.</summary>
     private void ApplyMemorySettings()
     {
-        var idle = _settings.KeepModelsLoaded ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(5);
+        // A cold start costs ~10 s (speech models) plus ~6 s (cleanup), so after a pause of a few minutes the next sentence felt stuck. Thirty idle minutes covers a normal working break.
+        var idle = _settings.KeepModelsLoaded ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(30);
         _engines.IdleUnload = idle;
         _lid.IdleUnload = idle;
-        // The cleanup model is the one people wait on: a cold load adds ~6 s to the sentence, and it is only ~0.7 GB, so it stays much longer than the speech models.
-        _cleaner.IdleUnload = _settings.KeepModelsLoaded ? idle : TimeSpan.FromMinutes(20);
+        _cleaner.IdleUnload = idle;
     }
 
     public void SetKeepModelsLoaded(bool on)
