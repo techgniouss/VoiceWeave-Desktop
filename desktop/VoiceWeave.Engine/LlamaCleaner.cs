@@ -30,7 +30,7 @@ public sealed class LlamaCleaner : ICleaner
         _idleUnload = idleUnload ?? DefaultIdleUnload;
     }
 
-    public static readonly TimeSpan DefaultIdleUnload = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan DefaultIdleUnload = TimeSpan.FromMinutes(20);
 
     /// <summary>Raised after the model was released, so the caller can hand the freed memory back to Windows.</summary>
     public event Action? Unloaded;

@@ -522,7 +522,8 @@ public partial class App : Application
         var idle = _settings.KeepModelsLoaded ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(5);
         _engines.IdleUnload = idle;
         _lid.IdleUnload = idle;
-        _cleaner.IdleUnload = idle;
+        // The cleanup model is the one people wait on: a cold load adds ~6 s to the sentence, and it is only ~0.7 GB, so it stays much longer than the speech models.
+        _cleaner.IdleUnload = _settings.KeepModelsLoaded ? idle : TimeSpan.FromMinutes(20);
     }
 
     public void SetKeepModelsLoaded(bool on)
