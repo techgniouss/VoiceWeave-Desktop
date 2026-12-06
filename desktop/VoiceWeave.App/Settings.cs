@@ -59,6 +59,9 @@ public sealed class Settings
     /// <summary>Use a smaller, quicker 4-bit copy of the cleanup model (made once on this computer). Its answers differ slightly; on by default because cleanup is the slowest step.</summary>
     public bool FasterCleanup { get; set; } = true;
 
+    /// <summary>Use the cleanup model at all. Off: numbers, times, addresses, capitals and full stops are still fixed by rules, but fillers like "you know" and "no wait" corrections stay as spoken, and the 640 MB model is not downloaded.</summary>
+    public bool CleanupModel { get; set; } = true;
+
     /// <summary>Show the cleanup model the person's newest dictionary terms so it spells them their way. Slower, so off by default.</summary>
     public bool VocabularyCleanup { get; set; }
 

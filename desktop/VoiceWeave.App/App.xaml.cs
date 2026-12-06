@@ -113,7 +113,7 @@ public partial class App : Application
         InitEngines();
         StartAudioAndController();
         _ = ApplyWakeWordAsync();
-        if (_settings.FasterCleanup) _ = ApplyFasterCleanupAsync(loadNow: _settings.KeepModelsLoaded);
+        if (_settings.CleanupModel && _settings.FasterCleanup) _ = ApplyFasterCleanupAsync(loadNow: _settings.KeepModelsLoaded);
         WireOverlay();
         StartHotkey();
         WatchDictionary();
@@ -481,7 +481,7 @@ public partial class App : Application
     {
         _http = new System.Net.Http.HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         var models = _models = new ModelManager(_http);
-        _engines = new EngineManager(models, AppPaths.Models, language => LanguagePacks.For(language, _settings.FastSpeech));
+        _engines = new EngineManager(models, AppPaths.Models, language => LanguagePacks.For(language, _settings.FastSpeech, _settings.CleanupModel));
         _lid = new LanguageIdManager(models, AppPaths.Models, WhisperLanguageId.Files, dir => new WhisperLanguageId(dir));
         var mode = SpeechModes.Parse(_settings.Language);
         _router = new SpeechRouter(_engines.Get, () => _lid.Current, mode)
@@ -494,7 +494,7 @@ public partial class App : Application
         _engines.Unloaded += MemoryTrim.Soon;
         _lid.Unloaded += MemoryTrim.Soon;
         _cleaner.Unloaded += MemoryTrim.Soon;
-        _pipeline = new DictationPipeline(_router, new CleanupService(_cleaner) { UseVocabulary = () => _settings.VocabularyCleanup }, LoadDictionary())
+        _pipeline = new DictationPipeline(_router, new CleanupService(_cleaner) { UseVocabulary = () => _settings.VocabularyCleanup, UseModel = () => _settings.CleanupModel }, LoadDictionary())
         {
             RomanOutput = () => _settings.RomanOutput,
         };
@@ -587,6 +587,7 @@ public partial class App : Application
     /// <summary>Loads the cleanup model now (a few seconds) so the first sentence that needs it is not delayed.</summary>
     private void WarmCleanup()
     {
+        if (!_settings.CleanupModel) return;
         try { _cleaner.Warm(); DiagLog.Write("cleanup model loaded"); }
         catch (Exception e) { DiagLog.Write("cleanup warm-up failed: " + e.Message); }
     }
@@ -631,6 +632,18 @@ public partial class App : Application
         _ = PrepareModeAsync(SpeechModes.Parse(_settings.Language)); // fetch the files (and load them if models are kept loaded) now, not at the next dictation
     }
 
+    public void SetCleanupModel(bool on)
+    {
+        _settings.CleanupModel = on;
+        _settings.Save();
+        DiagLog.Write("cleanup model: " + (on ? "on" : "off"));
+        SettingsChanged?.Invoke();
+        if (!on) _cleaner.Unload();
+        _engines.Reset(Language.English); // the English pack gains or loses the cleanup file
+        _ = PrepareModeAsync(SpeechModes.Parse(_settings.Language));
+        if (on && _settings.FasterCleanup) _ = ApplyFasterCleanupAsync(loadNow: true);
+    }
+
     public string FasterCleanupStatus { get; private set; } = "";
     private readonly SemaphoreSlim _fasterGate = new(1, 1);
 
@@ -656,6 +669,7 @@ public partial class App : Application
         var standard = Path.Combine(AppPaths.Models, LlamaCleaner.File.Name);
         try
         {
+            if (!_settings.CleanupModel) { SetFasterStatus(""); return; }
             if (!_settings.FasterCleanup) { _cleaner.UseModel(standard); SetFasterStatus(""); return; }
             if (_models == null) return;
             if (!FasterCleanupModel.IsReady(AppPaths.Models))

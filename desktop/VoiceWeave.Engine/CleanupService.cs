@@ -25,6 +25,9 @@ public sealed class CleanupService(ICleaner cleaner)
     /// <summary>When true the person's most recent terms go into the model's prompt (slower, but the model spells them their way).</summary>
     public Func<bool> UseVocabulary { get; set; } = () => false;
 
+    /// <summary>When false the model is never asked: rules still fix numbers, times, addresses, capitals and full stops.</summary>
+    public Func<bool> UseModel { get; set; } = () => true;
+
     /// <summary>The newest terms that fit: no commas or colons (they would break the list), no duplicates, within the limits.</summary>
     public static IReadOnlyList<string> PickVocabulary(IReadOnlyList<string> terms)
     {
@@ -72,7 +75,7 @@ public sealed class CleanupService(ICleaner cleaner)
 
     private string CleanSentence(string sentence, Tone tone, IReadOnlyList<string> protectedTerms, IReadOnlyList<string>? vocabulary)
     {
-        if (!CleanupGate.NeedsModel(sentence)) return CleanupGate.Tidy(sentence, protectedTerms);
+        if (!UseModel() || !CleanupGate.NeedsModel(sentence)) return CleanupGate.Tidy(sentence, protectedTerms);
         var pieces = SplitLong(sentence);
         var cleaned = new List<string>(pieces.Count);
         for (var i = 0; i < pieces.Count; i++)

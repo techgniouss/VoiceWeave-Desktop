@@ -103,7 +103,10 @@ public partial class MainWindow : Window
             ToneAppBox.IsChecked = s.ToneByApp;
             VocabBox.IsChecked = s.VocabularyCleanup;
             FastSpeechBox.IsChecked = s.FastSpeech;
+            CleanupModelBox.IsChecked = s.CleanupModel;
             FasterBox.IsChecked = s.FasterCleanup;
+            FasterBox.IsEnabled = s.CleanupModel;
+            VocabBox.IsEnabled = s.CleanupModel;
             KeepLoadedBox.IsChecked = s.KeepModelsLoaded;
             FasterStatusText.Text = _app.FasterCleanupStatus;
             WakeBox.IsChecked = s.WakeWordEnabled;
@@ -140,9 +143,9 @@ public partial class MainWindow : Window
         {
             new("Speech recognition", Need.Required, english.Sum(f => f.Size), "Turns your voice into text, on this PC. English; downloaded once on the first start.",
                 s.FastSpeech ? "Installed, not in use" : Installed(english) ? "In use" : "Downloads on first start", Installed(english) && !s.FastSpeech),
-            new("Text cleanup", Need.Required, LlamaCleaner.File.Size, "Removes fillers like 'you know' and settles 'no wait' corrections. Numbers, times and e-mail addresses are written without it.",
-                File.Exists(Path.Combine(AppPaths.Models, LlamaCleaner.File.Name)) ? "In use" : "Downloads on first start", File.Exists(Path.Combine(AppPaths.Models, LlamaCleaner.File.Name))),
-            new("Faster cleanup copy", Need.OnByDefault, 400_000_000, "A smaller copy of the cleanup model, about 30% quicker. Made on this PC from the model above (about a minute, once). Turn it off in Settings.",
+            new("Text cleanup", Need.OnByDefault, LlamaCleaner.File.Size, "Removes fillers like 'you know' and settles 'no wait' corrections. Numbers, times, e-mail addresses, capitals and full stops are fixed without it, so you can switch it off in Settings.",
+                !s.CleanupModel ? "Off, not downloaded" : File.Exists(Path.Combine(AppPaths.Models, LlamaCleaner.File.Name)) ? "In use" : "Downloads on first start", s.CleanupModel && File.Exists(Path.Combine(AppPaths.Models, LlamaCleaner.File.Name))),
+            new("Faster cleanup copy", s.CleanupModel ? Need.OnByDefault : Need.Optional, 400_000_000, "A smaller copy of the cleanup model, about 30% quicker. Made on this PC from the model above (about a minute, once). Turn it off in Settings.",
                 s.FasterCleanup ? (FasterCleanupModel.IsReady(AppPaths.Models) ? "On" : "Being prepared") : "Off", s.FasterCleanup && FasterCleanupModel.IsReady(AppPaths.Models)),
             new("Small, quick speech model", Need.Optional, Parakeet.FastFiles.Sum(f => f.Size), "About 2.7 times quicker and lighter, a little less accurate with noise and unusual names. Switch it on in Settings.",
                 s.FastSpeech ? "On" : Installed(Parakeet.FastFiles) ? "Downloaded, off" : "Off, not downloaded", s.FastSpeech),
@@ -158,8 +161,8 @@ public partial class MainWindow : Window
         rows.Add(new ModelRow("Wake word", Need.Optional, 5_000_000, "Say \"hey voice\" to start dictating hands-free. Switch it on in Settings.",
             s.WakeWordEnabled ? "On" : WakeWordModel.IsInstalled(AppPaths.Models) ? "Downloaded, off" : "Off, not downloaded", s.WakeWordEnabled));
 
-        var requiredTotal = rows.Where(r => r.Need == Need.Required).Sum(r => r.Bytes);
-        ModelsIntro.Text = "Two models are needed to dictate in English. Everything marked Optional is downloaded only if you choose it; nothing leaves this PC except those downloads and update checks.";
+        var requiredTotal = english.Sum(f => f.Size) + (s.CleanupModel ? LlamaCleaner.File.Size : 0);
+        ModelsIntro.Text = "One model is needed to dictate in English; the cleanup model is on by default and can be switched off. Everything marked Optional is downloaded only if you choose it; nothing leaves this PC except those downloads and update checks.";
         ModelsFooter.Text = $"Needed for English: {Size(requiredTotal)} of disk. Loaded models use roughly 1.5 GB of memory while you dictate and are released after 30 idle minutes (Settings can keep them loaded).";
 
         ModelsList.Children.Clear();
@@ -232,6 +235,7 @@ public partial class MainWindow : Window
     private void OnToneAppClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetToneByApp(ToneAppBox.IsChecked == true); }
     private void OnKeepLoadedClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetKeepModelsLoaded(KeepLoadedBox.IsChecked == true); }
     private void OnFastSpeechClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetFastSpeech(FastSpeechBox.IsChecked == true); }
+    private void OnCleanupModelClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetCleanupModel(CleanupModelBox.IsChecked == true); }
     private void OnFasterClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetFasterCleanup(FasterBox.IsChecked == true); }
     private void OnVocabClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetVocabularyCleanup(VocabBox.IsChecked == true); }
     private void OnSoundAlikeClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetSoundAlike(SoundAlikeBox.IsChecked == true); }

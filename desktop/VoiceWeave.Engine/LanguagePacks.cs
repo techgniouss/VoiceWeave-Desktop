@@ -22,8 +22,10 @@ public static class LanguagePacks
 
     public static LanguagePack For(Language language) => For(language, fastEnglish: false);
 
+    private static ModelSpec[] English(IEnumerable<ModelSpec> speech, bool cleanupModel) => (cleanupModel ? speech.Append(LlamaCleaner.File) : speech).ToArray();
+
     /// <param name="fastEnglish">Use the small, quick English model (the 110M Parakeet) instead of the standard one.</param>
-    public static LanguagePack For(Language language, bool fastEnglish) => language switch
+    public static LanguagePack For(Language language, bool fastEnglish, bool cleanupModel = true) => language switch
     {
         Language.Telugu => Indic(Language.Telugu, "telugu-indic-v1",
             Hosted("telugu-indic-v1/indicconformer-te-int8-matmul.onnx", "indicconformer-te-int8-matmul.onnx", TranslyBase + "indicconformer-te-int8-matmul.onnx",
@@ -42,8 +44,8 @@ public static class LanguagePacks
                 installedSize: 137_677_313 + OnnxMetadata.Encode(HindiMetadata).Length),
             Hosted("hindi-indic-v1/vocab.txt", "indicconformer-hi-vocab.txt", HindiBase + "vocab.txt",
                 "152e58dc9469feb8f74fb006245616ad7cd91b3f7a5ace72ec53f970db10c981", 2_700)),
-        _ when fastEnglish => new LanguagePack(Language.English, Parakeet.FastFiles.Append(LlamaCleaner.File).ToArray(), dir => new Parakeet(dir, fast: true)),
-        _ => new LanguagePack(Language.English, Parakeet.Files.Append(LlamaCleaner.File).ToArray(), dir => new Parakeet(dir)),
+        _ when fastEnglish => new LanguagePack(Language.English, English(Parakeet.FastFiles, cleanupModel), dir => new Parakeet(dir, fast: true)),
+        _ => new LanguagePack(Language.English, English(Parakeet.Files, cleanupModel), dir => new Parakeet(dir)),
     };
 
     private static LanguagePack Indic(Language language, string folder, ModelSpec model, ModelSpec tokens) =>
