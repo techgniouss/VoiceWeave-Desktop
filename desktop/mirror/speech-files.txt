@@ -1,0 +1,9 @@
+# Files copied to the "mirror-speech-*" release by .github/workflows/mirror-speech.yml.
+# The workflow downloads each file from its original address, refuses it unless the SHA-256 and size match, and only then publishes it.
+# Keep these hashes identical to the ones pinned in desktop/VoiceWeave.Engine/Parakeet.cs (FastFiles).
+#
+# name-on-the-mirror                  sha256                                                            bytes      original-address
+parakeet-110m-encoder.int8.onnx      0f35509ddeb9b39002fb077d979a9fe74f06eb0bc4dd5c34f512f82e5111d657  131113202  https://huggingface.co/punitd/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8/resolve/66a4fa70643dc7ce25c9b38b2f87e1b35ddad33d/encoder.int8.onnx
+parakeet-110m-decoder.int8.onnx      f7c331c5504c2e593c76ed22b728e3f554af6c4a383dde862e719ced08b1da19  3955863    https://huggingface.co/punitd/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8/resolve/66a4fa70643dc7ce25c9b38b2f87e1b35ddad33d/decoder.int8.onnx
+parakeet-110m-joiner.int8.onnx       bf7dff69e9f2cdbe9943d70da358f38b361c115ba0105bae7e908e0d6ec782f6  1411403    https://huggingface.co/punitd/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8/resolve/66a4fa70643dc7ce25c9b38b2f87e1b35ddad33d/joiner.int8.onnx
+parakeet-110m-tokens.txt             450e56bd2f036fe5b6aa821865838cc5aa9d8b0106134ce9a9ba0664abe6cd10  9953       https://huggingface.co/punitd/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8/resolve/66a4fa70643dc7ce25c9b38b2f87e1b35ddad33d/tokens.txt

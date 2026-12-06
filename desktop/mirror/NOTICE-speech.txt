@@ -1,0 +1,16 @@
+VoiceWeave - copies of a third-party speech model
+
+These files are exact, unmodified copies of files published elsewhere. VoiceWeave downloads them from here first and from the
+original address if this copy is unavailable. Each file is checked against a pinned SHA-256 before it is used.
+
+Small English speech model (parakeet-110m-*)
+  NVIDIA Parakeet-TDT-CTC-110M (https://huggingface.co/nvidia/parakeet-tdt_ctc-110m), Copyright (c) NVIDIA Corporation,
+  licensed under the Creative Commons Attribution 4.0 International licence (CC BY 4.0):
+  https://creativecommons.org/licenses/by/4.0/
+
+  Changes made to the original: the transducer (TDT) part was exported to ONNX and its weights were quantised to 8-bit integers
+  for use with sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx). The files were taken from this public copy, at this commit:
+  https://huggingface.co/punitd/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8 (66a4fa70643dc7ce25c9b38b2f87e1b35ddad33d)
+  The same files are in the sherpa-onnx release "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8".
+
+  NVIDIA does not endorse VoiceWeave.

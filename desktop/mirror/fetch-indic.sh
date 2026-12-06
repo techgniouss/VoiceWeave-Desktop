@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Downloads every file listed in indic-files.txt into the folder given as $1 and refuses to continue unless each one has exactly
+# Downloads every file listed in indic-files.txt (or the list given as $2) into the folder given as $1 and refuses to continue unless each one has exactly
 # the pinned size and SHA-256. Run by .github/workflows/mirror-indic.yml; safe to run by hand.
 set -euo pipefail
 
-list="$(dirname "$0")/indic-files.txt"
-out="${1:?usage: fetch-indic.sh <output-folder>}"
+out="${1:?usage: fetch-indic.sh <output-folder> [list-file]}"
+list="${2:-$(dirname "$0")/indic-files.txt}"
 mkdir -p "$out"
 
 while read -r name sha size url; do

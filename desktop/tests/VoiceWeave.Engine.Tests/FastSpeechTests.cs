@@ -24,8 +24,35 @@ public class FastSpeechTests
         {
             Assert.Matches("^[0-9a-f]{64}$", f.Sha256);
             Assert.True(f.Size > 0);
-            Assert.Contains("66a4fa70643dc7ce25c9b38b2f87e1b35ddad33d", f.Url); // one fixed commit, not "main"
+            Assert.StartsWith(Parakeet.FastMirrorBase, f.Url);                                  // our own copy first
+            Assert.Single(f.FallbackUrls!);
+            Assert.Contains("66a4fa70643dc7ce25c9b38b2f87e1b35ddad33d", f.FallbackUrls![0]);     // the original: one fixed commit, not "main"
         });
+    }
+
+    private static string SpeechListPath()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+        {
+            foreach (var candidate in new[] { Path.Combine(dir.FullName, "mirror", "speech-files.txt"), Path.Combine(dir.FullName, "desktop", "mirror", "speech-files.txt") })
+                if (File.Exists(candidate)) return candidate;
+        }
+        throw new FileNotFoundException("desktop/mirror/speech-files.txt was not found above the test folder.");
+    }
+
+    [Fact]
+    public void MirrorList_MatchesTheFilesTheAppPins()
+    {
+        var listed = File.ReadAllLines(SpeechListPath()).Where(l => l.Trim().Length > 0 && !l.TrimStart().StartsWith('#'))
+            .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToDictionary(p => p[0], p => (Sha: p[1], Size: long.Parse(p[2]), Url: p[3]));
+        Assert.Equal(Parakeet.FastFiles.Select(f => f.Url[Parakeet.FastMirrorBase.Length..]).OrderBy(x => x), listed.Keys.OrderBy(x => x));
+        foreach (var spec in Parakeet.FastFiles)
+        {
+            var entry = listed[spec.Url[Parakeet.FastMirrorBase.Length..]];
+            Assert.Equal(spec.Sha256, entry.Sha);
+            Assert.Equal(spec.Size, entry.Size);
+            Assert.Equal(spec.FallbackUrls![0], entry.Url);
+        }
     }
 
     [Fact]

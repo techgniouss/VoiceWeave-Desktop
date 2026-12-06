@@ -31,14 +31,18 @@ public sealed class Parakeet : IAsr
     /// </summary>
     public static readonly ModelSpec[] FastFiles =
     {
-        new("parakeet-110m/encoder.int8.onnx", FastUrl("encoder.int8.onnx"), "0f35509ddeb9b39002fb077d979a9fe74f06eb0bc4dd5c34f512f82e5111d657", 131_113_202),
-        new("parakeet-110m/decoder.int8.onnx", FastUrl("decoder.int8.onnx"), "f7c331c5504c2e593c76ed22b728e3f554af6c4a383dde862e719ced08b1da19", 3_955_863),
-        new("parakeet-110m/joiner.int8.onnx", FastUrl("joiner.int8.onnx"), "bf7dff69e9f2cdbe9943d70da358f38b361c115ba0105bae7e908e0d6ec782f6", 1_411_403),
-        new("parakeet-110m/tokens.txt", FastUrl("tokens.txt"), "450e56bd2f036fe5b6aa821865838cc5aa9d8b0106134ce9a9ba0664abe6cd10", 9_953),
+        Fast("encoder.int8.onnx", "0f35509ddeb9b39002fb077d979a9fe74f06eb0bc4dd5c34f512f82e5111d657", 131_113_202),
+        Fast("decoder.int8.onnx", "f7c331c5504c2e593c76ed22b728e3f554af6c4a383dde862e719ced08b1da19", 3_955_863),
+        Fast("joiner.int8.onnx", "bf7dff69e9f2cdbe9943d70da358f38b361c115ba0105bae7e908e0d6ec782f6", 1_411_403),
+        Fast("tokens.txt", "450e56bd2f036fe5b6aa821865838cc5aa9d8b0106134ce9a9ba0664abe6cd10", 9_953),
     };
 
-    private static string FastUrl(string file) =>
-        "https://huggingface.co/punitd/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8/resolve/66a4fa70643dc7ce25c9b38b2f87e1b35ddad33d/" + file;
+    // Our own copy first (desktop/mirror/speech-files.txt and its workflow make and verify it); the public copy it came from is the fallback.
+    public const string FastMirrorBase = "https://github.com/techgniouss/VoiceWeave-Desktop/releases/download/mirror-speech-v1/";
+    public const string FastOriginalBase = "https://huggingface.co/punitd/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8/resolve/66a4fa70643dc7ce25c9b38b2f87e1b35ddad33d/";
+
+    private static ModelSpec Fast(string file, string sha256, long size) =>
+        new("parakeet-110m/" + file, FastMirrorBase + "parakeet-110m-" + file, sha256, size, null, null, new[] { FastOriginalBase + file });
 
     private readonly OfflineRecognizer _recognizer;
 
