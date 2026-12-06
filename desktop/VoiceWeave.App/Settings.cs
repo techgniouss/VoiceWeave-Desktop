@@ -62,6 +62,9 @@ public sealed class Settings
     /// <summary>Use the cleanup model at all. Off: numbers, times, addresses, capitals and full stops are still fixed by rules, but fillers like "you know" and "no wait" corrections stay as spoken, and the 640 MB model is not downloaded.</summary>
     public bool CleanupModel { get; set; } = true;
 
+    /// <summary>Name of the microphone to record from; empty means the Windows default input.</summary>
+    public string MicDevice { get; set; } = "";
+
     /// <summary>Show the cleanup model the person's newest dictionary terms so it spells them their way. Slower, so off by default.</summary>
     public bool VocabularyCleanup { get; set; }
 

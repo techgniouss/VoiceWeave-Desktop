@@ -10,8 +10,19 @@ public sealed class WaveInMic : IAudioSource
 
     public event Action<float[]>? Samples;
 
-    /// <summary>Device index; -1 is the Windows default recording device.</summary>
+    /// <summary>Device index; -1 is the Windows default recording device. Used when <see cref="DeviceName"/> is empty.</summary>
     public int DeviceNumber { get; init; } = -1;
+
+    /// <summary>Name of the microphone to use, as listed by <see cref="DeviceNames"/>; empty or unknown (unplugged) means the Windows default. Read each time the microphone opens.</summary>
+    public string? DeviceName { get; set; }
+
+    private int ResolveDevice()
+    {
+        if (string.IsNullOrEmpty(DeviceName)) return DeviceNumber;
+        var names = DeviceNames();
+        for (var i = 0; i < names.Count; i++) if (names[i] == DeviceName) return i;
+        return -1;
+    }
 
     public static IReadOnlyList<string> DeviceNames()
     {
@@ -25,7 +36,7 @@ public sealed class WaveInMic : IAudioSource
         if (_wave != null) return;
         _wave = new WaveInEvent
         {
-            DeviceNumber = DeviceNumber,
+            DeviceNumber = ResolveDevice(),
             WaveFormat = new WaveFormat(16000, 16, 1),
             BufferMilliseconds = 30,
             NumberOfBuffers = 4,

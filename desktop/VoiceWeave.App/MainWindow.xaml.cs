@@ -64,13 +64,14 @@ public partial class MainWindow : Window
         SettingsPage.Visibility = NavSettings.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (NavHistory.IsChecked == true) RefreshHistory();
         if (NavDictionary.IsChecked == true && !_dictionaryDirty) LoadDictionary();
-        if (NavSettings.IsChecked == true) RefreshSettings();
+        if (NavSettings.IsChecked == true) RefreshSettings(); else StopMicTest();
     }
 
     protected override void OnClosing(CancelEventArgs e)
     {
         // The X hides the window; the app keeps listening for Ctrl+Win. "Quit VoiceWeave" really quits.
         e.Cancel = true;
+        StopMicTest();
         Hide();
         _app.MainWindowHidden();
     }
@@ -103,6 +104,7 @@ public partial class MainWindow : Window
             ToneAppBox.IsChecked = s.ToneByApp;
             VocabBox.IsChecked = s.VocabularyCleanup;
             FastSpeechBox.IsChecked = s.FastSpeech;
+            try { RefreshMics(s.MicDevice); } catch (Exception e) { DiagLog.Write("microphone list: " + e.Message); }
             CleanupModelBox.IsChecked = s.CleanupModel;
             FasterBox.IsChecked = s.FasterCleanup;
             FasterBox.IsEnabled = s.CleanupModel;
@@ -117,7 +119,7 @@ public partial class MainWindow : Window
             RetentionBox.IsEnabled = s.KeepHistory;
             ModelsPath.Text = AppPaths.Models;
             WelcomeCard.Visibility = s.WelcomeDismissed ? Visibility.Collapsed : Visibility.Visible;
-            RefreshModels(s);
+            try { RefreshModels(s); } catch (Exception e) { DiagLog.Write("models card: " + e.Message); }
         }
         finally { _loading = false; }
     }
@@ -235,6 +237,96 @@ public partial class MainWindow : Window
     private void OnToneAppClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetToneByApp(ToneAppBox.IsChecked == true); }
     private void OnKeepLoadedClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetKeepModelsLoaded(KeepLoadedBox.IsChecked == true); }
     private void OnFastSpeechClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetFastSpeech(FastSpeechBox.IsChecked == true); }
+    // ---- microphone ------------------------------------------------------------------------------------------------------
+
+    private VoiceWeave.Win.WaveInMic? _testMic;
+    private System.Windows.Threading.DispatcherTimer? _testTimer;
+    private float _testPeak, _testSmooth;
+    private int _testTicks;
+
+    private void RefreshMics(string chosen)
+    {
+        if (_testMic != null) return; // do not rebuild the list under a running test
+        MicBox.Items.Clear();
+        MicBox.Items.Add(new ComboBoxItem { Content = "Windows default", Tag = "" });
+        var selected = 0;
+        foreach (var name in VoiceWeave.Win.WaveInMic.DeviceNames())
+        {
+            if (MicBox.Items.Cast<ComboBoxItem>().Any(i => (string)i.Tag == name)) continue; // the list repeats names when two devices share one
+            MicBox.Items.Add(new ComboBoxItem { Content = name, Tag = name });
+            if (name == chosen) selected = MicBox.Items.Count - 1;
+        }
+        if (chosen.Length > 0 && selected == 0)
+        {
+            MicBox.Items.Add(new ComboBoxItem { Content = chosen + " (not connected, using the default)", Tag = chosen });
+            selected = MicBox.Items.Count - 1;
+        }
+        MicBox.SelectedIndex = selected;
+    }
+
+    private void OnMicChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || MicBox.SelectedItem is not ComboBoxItem { Tag: string name }) return;
+        StopMicTest();
+        _app.SetMicDevice(name);
+    }
+
+    private void OnMicTest(object sender, RoutedEventArgs e)
+    {
+        if (_testMic != null) { StopMicTest(); return; }
+        try
+        {
+            var name = MicBox.SelectedItem is ComboBoxItem { Tag: string n } ? n : "";
+            _testPeak = 0; _testSmooth = 0; _testTicks = 0;
+            _testMic = new VoiceWeave.Win.WaveInMic { DeviceName = name };
+            _testMic.Samples += OnTestSamples;
+            _testMic.Start();
+            _testTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+            _testTimer.Tick += (_, _) => UpdateMicTest();
+            _testTimer.Start();
+            MicTestButton.Content = "Stop test";
+            MicTestText.Text = "Say a sentence in your normal voice.";
+        }
+        catch (Exception ex)
+        {
+            StopMicTest();
+            MicTestText.Text = "Could not open that microphone: " + ex.Message;
+        }
+    }
+
+    private void OnTestSamples(float[] samples)
+    {
+        double sum = 0;
+        foreach (var v in samples) sum += v * v;
+        var rms = (float)Math.Sqrt(sum / Math.Max(1, samples.Length));
+        if (rms > _testSmooth) _testSmooth = rms; else _testSmooth = _testSmooth * 0.85f + rms * 0.15f;
+        if (rms > _testPeak) _testPeak = rms;
+    }
+
+    private void UpdateMicTest()
+    {
+        var level = Math.Clamp((float)Math.Sqrt(_testSmooth / 0.25f), 0f, 1f);
+        MicLevelBar.Width = 260 * level;
+        if (++_testTicks >= 150) { StopMicTest(); return; } // about 12 seconds, so the microphone is not left open
+        if (_testTicks % 12 != 0 || _testPeak == 0) return;
+        MicTestText.Text = _testPeak switch
+        {
+            < 0.02f => "Barely hearing anything. Check that the right microphone is picked, it is not muted, and move closer.",
+            < 0.06f => "Quiet. Move closer to the microphone or raise its volume in Windows sound settings.",
+            > 0.7f => "Very loud and may distort. Move back a little or lower its volume in Windows sound settings.",
+            _ => "Good level. Say it again at a normal distance, and check the bar stays low when you stop talking: a bar that keeps moving means noise in the room.",
+        };
+    }
+
+    private void StopMicTest()
+    {
+        _testTimer?.Stop(); _testTimer = null;
+        var mic = _testMic; _testMic = null;
+        if (mic != null) { mic.Samples -= OnTestSamples; mic.Dispose(); }
+        if (MicTestButton != null) MicTestButton.Content = "Test microphone";
+        if (MicLevelBar != null) MicLevelBar.Width = 0;
+    }
+
     private void OnCleanupModelClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetCleanupModel(CleanupModelBox.IsChecked == true); }
     private void OnFasterClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetFasterCleanup(FasterBox.IsChecked == true); }
     private void OnVocabClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetVocabularyCleanup(VocabBox.IsChecked == true); }

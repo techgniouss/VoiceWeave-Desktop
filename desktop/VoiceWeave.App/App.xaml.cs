@@ -632,6 +632,24 @@ public partial class App : Application
         _ = PrepareModeAsync(SpeechModes.Parse(_settings.Language)); // fetch the files (and load them if models are kept loaded) now, not at the next dictation
     }
 
+    public void SetMicDevice(string name)
+    {
+        _settings.MicDevice = name;
+        _settings.Save();
+        DiagLog.Write("microphone: " + (name.Length == 0 ? "Windows default" : name));
+        lock (_micGate)
+        {
+            _mic.DeviceName = name;
+            // Open all the time (wake word on): reopen on the new device. Otherwise it is picked up when the next dictation opens it.
+            if (_micStandby && _controller.State != DictationState.Recording)
+            {
+                try { _mic.Stop(); _mic.Start(); }
+                catch (Exception e) { DiagLog.Write("microphone: " + e.Message); }
+            }
+        }
+        SettingsChanged?.Invoke();
+    }
+
     public void SetCleanupModel(bool on)
     {
         _settings.CleanupModel = on;
@@ -779,7 +797,7 @@ public partial class App : Application
 
     private void StartAudioAndController()
     {
-        _mic = new WaveInMic();
+        _mic = new WaveInMic { DeviceName = _settings.MicDevice };
         var recorder = _recorder = new Recorder(_mic, new PreRoll(16000, 500), keepAudio: false);
         // No Arm() here: the microphone stays closed until a dictation starts or the wake word is switched on.
         _clipboard = new Win32Clipboard(_overlay.Handle);
