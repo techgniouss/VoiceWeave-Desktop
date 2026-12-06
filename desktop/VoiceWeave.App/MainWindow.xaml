@@ -79,7 +79,20 @@
                                     <StackPanel Orientation="Horizontal" Margin="0,4"><Border Background="{StaticResource Mint}" CornerRadius="11" Width="22" Height="22"><TextBlock Text="2" Foreground="{StaticResource Ink}" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock Text="Hold Ctrl + Win and speak. Let go and the text appears." Foreground="White" Margin="12,0,0,0" VerticalAlignment="Center"/></StackPanel>
                                     <StackPanel Orientation="Horizontal" Margin="0,4"><Border Background="{StaticResource Mint}" CornerRadius="11" Width="22" Height="22"><TextBlock Text="3" Foreground="{StaticResource Ink}" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock Text="Or press and hold the small bar at the bottom of your screen, or click it once to start and again to stop." Foreground="White" Margin="12,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="500"/></StackPanel>
                                 </StackPanel>
-                                <Button x:Name="WelcomeDismiss" Content="Got it" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Margin="0,22,0,0" Click="OnDismissWelcome"/>
+                                <Border Background="#18382F" CornerRadius="12" Padding="16,12" Margin="0,18,0,0" MaxWidth="600" HorizontalAlignment="Left">
+                                    <StackPanel>
+                                        <TextBlock Text="Good to know before you start" Foreground="{StaticResource Mint}" FontWeight="SemiBold" FontSize="13.5"/>
+                                        <TextBlock Foreground="#CFE6DB" FontSize="13" TextWrapping="Wrap" Margin="0,6,0,0" LineHeight="19">
+                                            <Run Text="The first start downloads two models, about 1.3 GB, once. After that VoiceWeave works offline: the speech model turns your voice into text and the cleanup model tidies it (removes 'you know', settles 'no wait' corrections)."/>
+                                            <LineBreak/>
+                                            <Run Text="Everything else is optional and is only downloaded if you choose it: other languages, a smaller and quicker speech model, hands-free wake word. They are listed below, under Models and options."/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Border>
+                                <StackPanel Orientation="Horizontal" Margin="0,22,0,0">
+                                    <Button x:Name="WelcomeDismiss" Content="Got it" Style="{StaticResource PrimaryButton}" Click="OnDismissWelcome"/>
+                                    <Button Content="See models and options" Style="{StaticResource GhostButton}" Foreground="{StaticResource Mint}" Margin="10,0,0,0" Click="OnSeeModels"/>
+                                </StackPanel>
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -94,6 +107,16 @@
                             <ComboBox x:Name="ModeBox" SelectionChanged="OnModeChanged" MaxWidth="360" HorizontalAlignment="Left" MinWidth="280"/>
                             <CheckBox x:Name="RomanBox" Content="Write Telugu, Hindi and Tamil in English letters" Style="{StaticResource Switch}" Margin="0,14,0,0" Click="OnRomanClicked"/>
                             <TextBlock Text="Hold Shift as well (Ctrl + Win + Shift) to send one dictation straight to the regional language in an English + … mode." Style="{StaticResource Subtle}" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="ModelsCard" Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="Models and options" Style="{StaticResource H2}"/>
+                            <TextBlock x:Name="ModelsIntro" Style="{StaticResource Subtle}" Margin="0,0,0,12"/>
+                            <StackPanel x:Name="ModelsList"/>
+                            <TextBlock x:Name="ModelsFooter" Style="{StaticResource Subtle}" Margin="0,10,0,12"/>
+                            <Button Content="Open settings" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Click="OnOpenSettings"/>
                         </StackPanel>
                     </Border>
 

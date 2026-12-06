@@ -114,8 +114,92 @@ public partial class MainWindow : Window
             RetentionBox.IsEnabled = s.KeepHistory;
             ModelsPath.Text = AppPaths.Models;
             WelcomeCard.Visibility = s.WelcomeDismissed ? Visibility.Collapsed : Visibility.Visible;
+            RefreshModels(s);
         }
         finally { _loading = false; }
+    }
+
+    // ---- models and options ---------------------------------------------------------------------------------------------
+
+    private enum Need { Required, Optional, OnByDefault }
+
+    /// <summary>One line of the "Models and options" card: what it is for, what it costs and where it stands right now.</summary>
+    private sealed record ModelRow(string Name, Need Need, long Bytes, string What, string State, bool Good);
+
+    private static string Size(long bytes) => bytes >= 1_000_000_000 ? $"{bytes / 1e9:F1} GB" : $"{Math.Max(1, (long)Math.Round(bytes / 1e6))} MB";
+
+    private static bool Installed(IEnumerable<ModelSpec> files) =>
+        files.All(f => File.Exists(Path.Combine(AppPaths.Models, f.Name)) && new FileInfo(Path.Combine(AppPaths.Models, f.Name)).Length == (f.InstalledSize ?? f.Size));
+
+    private void RefreshModels(Settings s)
+    {
+        var mode = _app.Mode;
+        var needs = SpeechModes.Needs(mode);
+        var english = Parakeet.Files;
+        var rows = new List<ModelRow>
+        {
+            new("Speech recognition", Need.Required, english.Sum(f => f.Size), "Turns your voice into text, on this PC. English; downloaded once on the first start.",
+                s.FastSpeech ? "Installed, not in use" : Installed(english) ? "In use" : "Downloads on first start", Installed(english) && !s.FastSpeech),
+            new("Text cleanup", Need.Required, LlamaCleaner.File.Size, "Removes fillers like 'you know' and settles 'no wait' corrections. Numbers, times and e-mail addresses are written without it.",
+                File.Exists(Path.Combine(AppPaths.Models, LlamaCleaner.File.Name)) ? "In use" : "Downloads on first start", File.Exists(Path.Combine(AppPaths.Models, LlamaCleaner.File.Name))),
+            new("Faster cleanup copy", Need.OnByDefault, 400_000_000, "A smaller copy of the cleanup model, about 30% quicker. Made on this PC from the model above (about a minute, once). Turn it off in Settings.",
+                s.FasterCleanup ? (FasterCleanupModel.IsReady(AppPaths.Models) ? "On" : "Being prepared") : "Off", s.FasterCleanup && FasterCleanupModel.IsReady(AppPaths.Models)),
+            new("Small, quick speech model", Need.Optional, Parakeet.FastFiles.Sum(f => f.Size), "About 2.7 times quicker and lighter, a little less accurate with noise and unusual names. Switch it on in Settings.",
+                s.FastSpeech ? "On" : Installed(Parakeet.FastFiles) ? "Downloaded, off" : "Off, not downloaded", s.FastSpeech),
+        };
+        foreach (var (language, label) in new[] { (VoiceWeave.Engine.Language.Telugu, "Telugu"), (VoiceWeave.Engine.Language.Hindi, "Hindi"), (VoiceWeave.Engine.Language.Tamil, "Tamil") })
+        {
+            var files = LanguagePacks.For(language).Files;
+            rows.Add(new ModelRow(label, Need.Optional, files.Sum(f => f.Size), $"Dictate in {label}. Choose it under Language above; it downloads then.",
+                needs.Contains(language) ? "In use" : Installed(files) ? "Downloaded, not in use" : "Not downloaded", needs.Contains(language)));
+        }
+        rows.Add(new ModelRow("Language detection", Need.Optional, WhisperLanguageId.Files.Sum(f => f.Size), "Lets the 'English + Telugu / Hindi / Tamil' modes tell which language each sentence is in. Downloads with those modes.",
+            SpeechModes.IsAuto(mode) ? "In use" : Installed(WhisperLanguageId.Files) ? "Downloaded, not in use" : "Not downloaded", SpeechModes.IsAuto(mode)));
+        rows.Add(new ModelRow("Wake word", Need.Optional, 5_000_000, "Say \"hey voice\" to start dictating hands-free. Switch it on in Settings.",
+            s.WakeWordEnabled ? "On" : WakeWordModel.IsInstalled(AppPaths.Models) ? "Downloaded, off" : "Off, not downloaded", s.WakeWordEnabled));
+
+        var requiredTotal = rows.Where(r => r.Need == Need.Required).Sum(r => r.Bytes);
+        ModelsIntro.Text = "Two models are needed to dictate in English. Everything marked Optional is downloaded only if you choose it; nothing leaves this PC except those downloads and update checks.";
+        ModelsFooter.Text = $"Needed for English: {Size(requiredTotal)} of disk. Loaded models use roughly 1.5 GB of memory while you dictate and are released after 30 idle minutes (Settings can keep them loaded).";
+
+        ModelsList.Children.Clear();
+        foreach (var row in rows) ModelsList.Children.Add(BuildModelRow(row));
+    }
+
+    private UIElement BuildModelRow(ModelRow row)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 150 });
+
+        var (badgeText, badgeBack, badgeFore) = row.Need switch
+        {
+            Need.Required => ("Required", (Brush)FindResource("Ink"), (Brush)Brushes.White),
+            Need.OnByDefault => ("On by default", (Brush)FindResource("Gold"), (Brush)FindResource("Ink")),
+            _ => ("Optional", (Brush)FindResource("Mint"), (Brush)FindResource("Ink")),
+        };
+        var badge = new Border
+        {
+            Background = badgeBack, CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 2, 8, 3), VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 1, 0, 0),
+            Child = new TextBlock { Text = badgeText, Foreground = badgeFore, FontSize = 11.5, FontWeight = FontWeights.SemiBold },
+        };
+        Grid.SetColumn(badge, 0);
+
+        var text = new StackPanel();
+        text.Children.Add(new TextBlock { Text = row.Name, FontWeight = FontWeights.SemiBold });
+        text.Children.Add(new TextBlock { Text = row.What, Style = (Style)FindResource("Subtle"), FontSize = 12.5 });
+        Grid.SetColumn(text, 1);
+
+        var right = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12, 0, 0, 0) };
+        right.Children.Add(new TextBlock { Text = Size(row.Bytes), HorizontalAlignment = HorizontalAlignment.Right, FontWeight = FontWeights.SemiBold });
+        right.Children.Add(new TextBlock { Text = row.State, HorizontalAlignment = HorizontalAlignment.Right, FontSize = 12.5, Foreground = row.Good ? (Brush)FindResource("Teal") : (Brush)FindResource("Muted") });
+        Grid.SetColumn(right, 2);
+
+        grid.Children.Add(badge);
+        grid.Children.Add(text);
+        grid.Children.Add(right);
+        return grid;
     }
 
     private void RefreshUpdate()
@@ -168,6 +252,8 @@ public partial class MainWindow : Window
         RefreshHistory();
     }
 
+    private void OnSeeModels(object sender, RoutedEventArgs e) => ModelsCard.BringIntoView();
+    private void OnOpenSettings(object sender, RoutedEventArgs e) => NavSettings.IsChecked = true;
     private void OnDismissWelcome(object sender, RoutedEventArgs e) => _app.DismissWelcome();
     private void OnQuit(object sender, RoutedEventArgs e) => _app.QuitApp();
 
