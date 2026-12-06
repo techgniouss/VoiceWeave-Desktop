@@ -126,6 +126,36 @@ public sealed class EngineManager : IDisposable
         return released.Count;
     }
 
+    /// <summary>
+    /// Forgets the recogniser of a language so the next use loads it again from whatever <c>packs</c> now says (the person switched
+    /// to another model for it). Handles from <see cref="Get"/> stay valid. One that is recognising right now finishes first.
+    /// </summary>
+    public void Reset(Language language)
+    {
+        Task<IAsr>? load;
+        lock (_gate)
+        {
+            _loads.Remove(language, out load);
+            _lastUse.Remove(language);
+        }
+        if (load == null) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var engine = await load.ConfigureAwait(false);
+                while (true)
+                {
+                    lock (_gate) if (_busy.GetValueOrDefault(language) == 0) break;
+                    await Task.Delay(50).ConfigureAwait(false);
+                }
+                engine.Dispose();
+                Unloaded?.Invoke();
+            }
+            catch (Exception) { /* it never loaded: nothing to release */ }
+        });
+    }
+
     private void Touch(Language language) => _lastUse[language] = Environment.TickCount64;
 
     private string Run(Language language, float[] pcm16k)

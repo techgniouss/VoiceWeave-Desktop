@@ -481,7 +481,7 @@ public partial class App : Application
     {
         _http = new System.Net.Http.HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         var models = _models = new ModelManager(_http);
-        _engines = new EngineManager(models, AppPaths.Models, LanguagePacks.For);
+        _engines = new EngineManager(models, AppPaths.Models, language => LanguagePacks.For(language, _settings.FastSpeech));
         _lid = new LanguageIdManager(models, AppPaths.Models, WhisperLanguageId.Files, dir => new WhisperLanguageId(dir));
         var mode = SpeechModes.Parse(_settings.Language);
         _router = new SpeechRouter(_engines.Get, () => _lid.Current, mode)
@@ -618,6 +618,17 @@ public partial class App : Application
         var tone = ToneByApp.For(ForegroundApp.ProcessName());
         DiagLog.Write("tone by app: " + tone);
         return tone;
+    }
+
+    /// <summary>Switches the English recogniser between the standard model and the small quick one (downloaded the first time).</summary>
+    public void SetFastSpeech(bool on)
+    {
+        _settings.FastSpeech = on;
+        _settings.Save();
+        DiagLog.Write("fast speech: " + (on ? "on" : "off"));
+        SettingsChanged?.Invoke();
+        _engines.Reset(Language.English);
+        _ = PrepareModeAsync(SpeechModes.Parse(_settings.Language)); // fetch the files (and load them if models are kept loaded) now, not at the next dictation
     }
 
     public string FasterCleanupStatus { get; private set; } = "";

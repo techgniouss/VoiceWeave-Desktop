@@ -102,6 +102,7 @@ public partial class MainWindow : Window
             SoundAlikeBox.IsChecked = s.SoundAlikeMatching;
             ToneAppBox.IsChecked = s.ToneByApp;
             VocabBox.IsChecked = s.VocabularyCleanup;
+            FastSpeechBox.IsChecked = s.FastSpeech;
             FasterBox.IsChecked = s.FasterCleanup;
             KeepLoadedBox.IsChecked = s.KeepModelsLoaded;
             FasterStatusText.Text = _app.FasterCleanupStatus;
@@ -146,6 +147,7 @@ public partial class MainWindow : Window
     private void OnBarClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetBarVisible(BarBox.IsChecked == true); }
     private void OnToneAppClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetToneByApp(ToneAppBox.IsChecked == true); }
     private void OnKeepLoadedClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetKeepModelsLoaded(KeepLoadedBox.IsChecked == true); }
+    private void OnFastSpeechClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetFastSpeech(FastSpeechBox.IsChecked == true); }
     private void OnFasterClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetFasterCleanup(FasterBox.IsChecked == true); }
     private void OnVocabClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetVocabularyCleanup(VocabBox.IsChecked == true); }
     private void OnSoundAlikeClicked(object sender, RoutedEventArgs e) { if (!_loading) _app.SetSoundAlike(SoundAlikeBox.IsChecked == true); }

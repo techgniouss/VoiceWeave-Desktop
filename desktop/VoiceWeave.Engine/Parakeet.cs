@@ -8,7 +8,7 @@ public interface IAsr : IDisposable
     string Transcribe(float[] pcm16k);
 }
 
-/// <summary>NVIDIA Parakeet TDT 0.6B v2 (int8) through sherpa-onnx. English, with punctuation and capitalisation.</summary>
+/// <summary>NVIDIA Parakeet TDT 0.6B v2 (int8), or the 110M version, through sherpa-onnx. English, with punctuation and capitalisation.</summary>
 public sealed class Parakeet : IAsr
 {
     public const int SampleRate = 16000;
@@ -25,15 +25,31 @@ public sealed class Parakeet : IAsr
     private static string Url(string file) =>
         "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/main/" + file;
 
+    /// <summary>
+    /// The 110M-parameter Parakeet (int8): about 2.7 times quicker and a third of the memory, equally accurate on clear speech,
+    /// less so on noisy speech and unusual names. Pinned to one commit of a public copy; the hashes make the origin irrelevant.
+    /// </summary>
+    public static readonly ModelSpec[] FastFiles =
+    {
+        new("parakeet-110m/encoder.int8.onnx", FastUrl("encoder.int8.onnx"), "0f35509ddeb9b39002fb077d979a9fe74f06eb0bc4dd5c34f512f82e5111d657", 131_113_202),
+        new("parakeet-110m/decoder.int8.onnx", FastUrl("decoder.int8.onnx"), "f7c331c5504c2e593c76ed22b728e3f554af6c4a383dde862e719ced08b1da19", 3_955_863),
+        new("parakeet-110m/joiner.int8.onnx", FastUrl("joiner.int8.onnx"), "bf7dff69e9f2cdbe9943d70da358f38b361c115ba0105bae7e908e0d6ec782f6", 1_411_403),
+        new("parakeet-110m/tokens.txt", FastUrl("tokens.txt"), "450e56bd2f036fe5b6aa821865838cc5aa9d8b0106134ce9a9ba0664abe6cd10", 9_953),
+    };
+
+    private static string FastUrl(string file) =>
+        "https://huggingface.co/punitd/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8/resolve/66a4fa70643dc7ce25c9b38b2f87e1b35ddad33d/" + file;
+
     private readonly OfflineRecognizer _recognizer;
 
-    /// <param name="modelDir">Directory containing the files from <see cref="Files"/> under <c>parakeet-v2/</c>.</param>
-    public Parakeet(string modelDir, int threads = 4)
+    /// <param name="modelDir">Directory containing the files from <see cref="Files"/> under <c>parakeet-v2/</c> (or <see cref="FastFiles"/> under <c>parakeet-110m/</c>).</param>
+    /// <param name="fast">Use the 110M model instead of the 0.6B one.</param>
+    public Parakeet(string modelDir, int threads = 4, bool fast = false)
     {
-        var dir = Path.Combine(modelDir, "parakeet-v2");
+        var dir = Path.Combine(modelDir, fast ? "parakeet-110m" : "parakeet-v2");
         var config = new OfflineRecognizerConfig();
         config.FeatConfig.SampleRate = SampleRate;
-        config.FeatConfig.FeatureDim = 128;
+        config.FeatConfig.FeatureDim = fast ? 80 : 128;
         config.ModelConfig.Transducer.Encoder = Path.Combine(dir, "encoder.int8.onnx");
         config.ModelConfig.Transducer.Decoder = Path.Combine(dir, "decoder.int8.onnx");
         config.ModelConfig.Transducer.Joiner = Path.Combine(dir, "joiner.int8.onnx");

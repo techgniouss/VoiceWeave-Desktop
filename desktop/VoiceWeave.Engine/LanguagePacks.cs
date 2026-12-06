@@ -20,7 +20,10 @@ public static class LanguagePacks
         Func<string, Task>? transform = null, long? installedSize = null) =>
         new(name, MirrorBase + mirrorFile, sha256, size, transform, installedSize, new[] { originalUrl });
 
-    public static LanguagePack For(Language language) => language switch
+    public static LanguagePack For(Language language) => For(language, fastEnglish: false);
+
+    /// <param name="fastEnglish">Use the small, quick English model (the 110M Parakeet) instead of the standard one.</param>
+    public static LanguagePack For(Language language, bool fastEnglish) => language switch
     {
         Language.Telugu => Indic(Language.Telugu, "telugu-indic-v1",
             Hosted("telugu-indic-v1/indicconformer-te-int8-matmul.onnx", "indicconformer-te-int8-matmul.onnx", TranslyBase + "indicconformer-te-int8-matmul.onnx",
@@ -39,6 +42,7 @@ public static class LanguagePacks
                 installedSize: 137_677_313 + OnnxMetadata.Encode(HindiMetadata).Length),
             Hosted("hindi-indic-v1/vocab.txt", "indicconformer-hi-vocab.txt", HindiBase + "vocab.txt",
                 "152e58dc9469feb8f74fb006245616ad7cd91b3f7a5ace72ec53f970db10c981", 2_700)),
+        _ when fastEnglish => new LanguagePack(Language.English, Parakeet.FastFiles.Append(LlamaCleaner.File).ToArray(), dir => new Parakeet(dir, fast: true)),
         _ => new LanguagePack(Language.English, Parakeet.Files.Append(LlamaCleaner.File).ToArray(), dir => new Parakeet(dir)),
     };
 

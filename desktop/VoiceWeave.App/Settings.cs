@@ -53,6 +53,9 @@ public sealed class Settings
     /// <summary>Keep the speech and cleanup models in memory all the time (about 1.5 GB) so dictation starts instantly. Off: they load when you start dictating and are released after a few idle minutes.</summary>
     public bool KeepModelsLoaded { get; set; }
 
+    /// <summary>Use the small English speech model (110M Parakeet): about 2.7 times quicker and 700 MB lighter, a little less accurate on noisy speech and unusual names. Off by default.</summary>
+    public bool FastSpeech { get; set; }
+
     /// <summary>Use a smaller, quicker 4-bit copy of the cleanup model (made once on this computer). Its answers differ slightly; on by default because cleanup is the slowest step.</summary>
     public bool FasterCleanup { get; set; } = true;
 

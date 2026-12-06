@@ -11,6 +11,8 @@ if (args.Length >= 2 && args[0] == "cleanup-bench") { await CleanupBench.Run(arg
 if (args.Length >= 1 && args[0] == "cleanup-profile") return CleanupProfile.Run(args);
 if (args.Length >= 1 && args[0] == "long-probe") return LongTextProbe.Run(args);
 if (args.Length >= 1 && args[0] == "long-pipeline") return LongPipeline.Run(args);
+if (args.Length >= 5 && args[0] == "asr-matrix") return AsrMatrix.Run(args);
+if (args.Length >= 3 && args[0] == "fast-check") return await FastCheck.Run(args);
 if (args.Length >= 1 && args[0] == "latency") return LatencyBench.Run(args);
 if (args.Length >= 1 && args[0] == "record-phrases") return await RecordPhrases.Run(args);
 if (args.Length >= 1 && args[0] == "asr-compare") return AsrCompare.Run(args);
