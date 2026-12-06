@@ -43,26 +43,109 @@ public sealed class CleanupService(ICleaner cleaner)
         return picked;
     }
 
+    /// <summary>The longest stretch handed to the model in one go (it was trained on sentences, and its window is small).</summary>
+    public const int MaxPieceChars = 260;
+
+    private static readonly System.Text.RegularExpressions.Regex SentenceBreak = new(@"(?<=[.?!…])\s+(?=\S)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Cleans text of any length. Numbers, amounts, times, addresses and clear questions are written by <see cref="SpokenForms"/>;
+    /// then each sentence goes to the model only if it still holds a filler or a correction, one sentence at a time, so a long
+    /// dictation can neither overflow the model nor have its tail cut off. A sentence the model fails on stays as recognised.
+    /// </summary>
     public string Run(string text, Tone tone, IReadOnlyList<string> protectedTerms)
     {
         var input = CleanupGate.StripNoise(CleanupGate.CollapseRepeats(text));
         if (input.Length == 0) return input;
-        var fallback = CleanupGate.Tidy(input, protectedTerms); // capital letter and full stop, with no model involved
-        if (!CleanupGate.NeedsCleanup(input)) return fallback;
+        input = SpokenForms.Apply(input);
 
         var vocabulary = UseVocabulary() ? PickVocabulary(protectedTerms) : null;
+        var parts = new List<string>();
+        foreach (var sentence in SentenceBreak.Split(input))
+        {
+            var s = sentence.Trim();
+            if (s.Length == 0) continue;
+            parts.Add(CleanSentence(s, tone, protectedTerms, vocabulary is { Count: > 0 } ? vocabulary : null));
+        }
+        return string.Join(' ', parts);
+    }
+
+    private string CleanSentence(string sentence, Tone tone, IReadOnlyList<string> protectedTerms, IReadOnlyList<string>? vocabulary)
+    {
+        if (!CleanupGate.NeedsModel(sentence)) return CleanupGate.Tidy(sentence, protectedTerms);
+        var pieces = SplitLong(sentence);
+        var cleaned = new List<string>(pieces.Count);
+        for (var i = 0; i < pieces.Count; i++)
+            cleaned.Add(CleanPiece(pieces[i], tone, protectedTerms, vocabulary, startsSentence: i == 0, endsSentence: i == pieces.Count - 1));
+        return string.Join(' ', cleaned);
+    }
+
+    /// <summary>One sentence, or its parts when it is too long for the model: cut after commas, else at a word.</summary>
+    internal static IReadOnlyList<string> SplitLong(string sentence)
+    {
+        var pieces = new List<string>();
+        var rest = sentence;
+        while (rest.Length > MaxPieceChars)
+        {
+            var cut = rest.LastIndexOf(", ", MaxPieceChars - 1, StringComparison.Ordinal);
+            if (cut < MaxPieceChars / 3) cut = rest.LastIndexOf(' ', MaxPieceChars - 1);
+            else cut += 1; // keep the comma with the first part
+            if (cut <= 0) cut = MaxPieceChars;
+            pieces.Add(rest[..cut].Trim());
+            rest = rest[cut..].Trim();
+        }
+        if (rest.Length > 0) pieces.Add(rest);
+        return pieces;
+    }
+
+    private string CleanPiece(string piece, Tone tone, IReadOnlyList<string> protectedTerms, IReadOnlyList<string>? vocabulary,
+        bool startsSentence, bool endsSentence)
+    {
+        var fallback = Stitch(piece, piece, startsSentence, endsSentence, protectedTerms);
         string output;
-        try { output = cleaner.Clean(input, tone, vocabulary is { Count: > 0 } ? vocabulary : null).Trim(); }
+        try { output = cleaner.Clean(piece, tone, vocabulary).Trim(); }
         catch (Exception e) when (e is InvalidOperationException or IOException or ObjectDisposedException or NotSupportedException)
         {
             return fallback;
         }
 
         if (output.Length == 0) return fallback;
-        if (output.Length > input.Length * 2 + 20) return fallback; // model rambled or followed an instruction in the text
-        if (vocabulary is { Count: > 0 } && LeaksPrompt(input, output)) return fallback; // it repeated the word list instead of the sentence
-        if (!CleanupGate.ProtectedTermsIntact(input, output, protectedTerms)) return fallback;
-        return output;
+        if (output.Length > piece.Length * 2 + 20) return fallback; // model rambled or followed an instruction in the text
+        if (LooksTruncated(piece, output)) return fallback; // the answer stops long before the text does
+        if (vocabulary is { Count: > 0 } && LeaksPrompt(piece, output)) return fallback; // it repeated the word list instead of the sentence
+        if (!CleanupGate.ProtectedTermsIntact(piece, output, protectedTerms)) return fallback;
+        return Stitch(piece, output, startsSentence, endsSentence, protectedTerms);
+    }
+
+    // A correction ("send it to john no wait to maria") really does shorten the text; nothing else should lose half of it.
+    private static bool LooksTruncated(string input, string output)
+    {
+        var inWords = input.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+        if (inWords < 8 || CleanupGate.HasCorrection(input)) return false;
+        var outWords = output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+        return outWords * 2 < inWords;
+    }
+
+    /// <summary>Makes a piece fit its place: a capital and a full stop at the sentence's ends, neither in the middle of one.</summary>
+    private static string Stitch(string input, string text, bool startsSentence, bool endsSentence, IReadOnlyList<string> protectedTerms)
+    {
+        text = text.Trim();
+        if (text.Length == 0) return text;
+        if (startsSentence && endsSentence) return CleanupGate.Tidy(text, protectedTerms);
+        if (startsSentence) text = CleanupGate.Capitalize(text, protectedTerms);
+        else if (char.IsUpper(text[0]) && input.Length > 0 && char.IsLower(input[0]) && !StartsWithName(text, protectedTerms))
+            text = char.ToLowerInvariant(text[0]) + text[1..];
+        if (endsSentence) { if (char.IsLetterOrDigit(text[^1])) text += "."; }
+        else if (text[^1] == '.') text = text[..^1];
+        return text;
+    }
+
+    private static bool StartsWithName(string text, IReadOnlyList<string> protectedTerms)
+    {
+        var end = 0;
+        while (end < text.Length && char.IsLetterOrDigit(text[end])) end++;
+        var word = text[..end];
+        return word == "I" || word.Skip(1).Any(char.IsUpper) || protectedTerms.Any(t => string.Equals(t, word, StringComparison.OrdinalIgnoreCase));
     }
 
     // The prompt's own labels must never come back in the answer unless the person actually said them.

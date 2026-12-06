@@ -86,13 +86,13 @@ public sealed class LlamaCleaner : ICleaner
 
     public string Clean(string text, Tone tone, IReadOnlyList<string>? vocabulary)
     {
-        // Text and answer must fit the 512-token window; a stretch this long without a pause is left as recognised (CleanupService falls back).
+        // Text and answer must fit the 512-token window. CleanupService hands over one sentence at a time, far below this.
         if (text.Length > 600) throw new InvalidOperationException("text too long for the cleanup window");
         lock (_gate)
         {
             EnsureLoaded();
             // Cleaned text is about as long as the input, so cap generation near that instead of the 160-token worst case.
-            var maxTokens = Math.Min(MaxOutputTokens, text.Length / 3 + 12);
+            var maxTokens = Math.Min(MaxOutputTokens, text.Length / 2 + 16);
             var executor = new StatelessExecutor(_weights!, _params!);
             var infer = new InferenceParams
             {
@@ -101,9 +101,15 @@ public sealed class LlamaCleaner : ICleaner
                 SamplingPipeline = new GreedySamplingPipeline(), // same answer every time, and no sampling work
             };
             var sb = new StringBuilder();
+            var tokens = 0;
             foreach (var piece in executor.InferAsync(BuildPrompt(text, tone, vocabulary), infer).ToBlockingEnumerable())
+            {
                 sb.Append(piece);
+                tokens++;
+            }
             _idleTimer?.Change(_idleUnload, Timeout.InfiniteTimeSpan);
+            // Hitting the cap means the answer stops mid-sentence: refuse it so the caller keeps the full text instead.
+            if (tokens >= maxTokens) throw new InvalidOperationException("the cleaned text was cut off at the token limit");
             return sb.ToString().Trim();
         }
     }

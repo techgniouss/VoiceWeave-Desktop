@@ -8,6 +8,10 @@ if (args.Length >= 2 && args[0] == "llama-probe")
     return 0;
 }
 if (args.Length >= 2 && args[0] == "cleanup-bench") { await CleanupBench.Run(args[1]); return 0; }
+if (args.Length >= 1 && args[0] == "cleanup-profile") return CleanupProfile.Run(args);
+if (args.Length >= 1 && args[0] == "long-probe") return LongTextProbe.Run(args);
+if (args.Length >= 1 && args[0] == "long-pipeline") return LongPipeline.Run(args);
+if (args.Length >= 1 && args[0] == "latency") return LatencyBench.Run(args);
 if (args.Length >= 1 && args[0] == "record-phrases") return await RecordPhrases.Run(args);
 if (args.Length >= 1 && args[0] == "asr-compare") return AsrCompare.Run(args);
 if (args.Length >= 1 && args[0] == "auto") return await AutoCheck.Run(args);

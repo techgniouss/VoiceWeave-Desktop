@@ -72,20 +72,43 @@ public static class CleanupGate
         return !EndsSentence(t) && QuestionLike.IsMatch(t);
     }
 
+    /// <summary>
+    /// What is left for the model once <see cref="SpokenForms"/> has written numbers, amounts, times and addresses:
+    /// filler words that are sometimes real ("you know"), "no wait" corrections, and spoken symbols it could not place.
+    /// </summary>
+    public static bool NeedsModel(string text)
+    {
+        var t = text.Trim();
+        return t.Length > 0 && (Filler.IsMatch(t) || Correction.IsMatch(t) || Spoken.IsMatch(t));
+    }
+
+    /// <summary>True when the text holds a "no wait" style correction, which legitimately makes the answer shorter.</summary>
+    public static bool HasCorrection(string text) => Correction.IsMatch(text);
+
     private static bool EndsSentence(string t) => ".?!…".Contains(t[^1]);
 
     /// <summary>Capital first letter and a closing full stop, for text the model does not need to see. Terms the user protects keep their spelling.</summary>
     public static string Tidy(string text, IReadOnlyList<string>? protectedTerms = null)
+    {
+        var t = Capitalize(text, protectedTerms);
+        if (t.Length == 0) return t;
+        if (char.IsLetterOrDigit(t[^1]) || t[^1] is '"' or ')' or '\'') t += ".";
+        return t;
+    }
+
+    /// <summary>A capital first letter, unless the first word is a name, an address or a term the user spells their own way.</summary>
+    public static string Capitalize(string text, IReadOnlyList<string>? protectedTerms = null)
     {
         var t = text.Trim();
         if (t.Length == 0) return t;
         var end = 0;
         while (end < t.Length && (char.IsLetterOrDigit(t[end]) || t[end] is '\'' or '’' or '-')) end++;
         var firstWord = t[..end];
-        var keepsSpelling = firstWord.Skip(1).Any(char.IsUpper) || firstWord.Any(char.IsDigit)
+        var firstToken = t.Split(' ', 2)[0];
+        var isAddress = firstToken.Contains('@') || firstToken.Contains('/') || System.Text.RegularExpressions.Regex.IsMatch(firstToken, @"\w\.[a-z]{2,}");
+        var keepsSpelling = isAddress || firstWord.Skip(1).Any(char.IsUpper) || firstWord.Any(char.IsDigit)
             || (protectedTerms?.Any(term => string.Equals(term, firstWord, StringComparison.OrdinalIgnoreCase)) ?? false);
         if (char.IsLetter(t[0]) && char.IsLower(t[0]) && !keepsSpelling) t = char.ToUpperInvariant(t[0]) + t[1..];
-        if (char.IsLetterOrDigit(t[^1]) || t[^1] is '"' or ')' or '\'') t += ".";
         return t;
     }
 
